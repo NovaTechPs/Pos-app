@@ -244,7 +244,34 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// The customer the cashier picked last. The picker shows it while its prices load, and a pick
+  /// made during a running reload is applied when that reload ends instead of being dropped.
+  int? _requestedCustomerId;
+  bool _hasCustomerRequest = false;
+
   Future<void> _reloadProductsForCustomer(int? customerId) async {
+    if (_isCheckingOut) {
+      _showMessage('انتظر حتى ينتهي حفظ الفاتورة ثم اختر العميل.');
+      return;
+    }
+    setState(() {
+      _requestedCustomerId = customerId;
+      _hasCustomerRequest = true;
+    });
+    if (_isRepricing) return; // The running reload picks up the latest request.
+    while (mounted && _hasCustomerRequest && !_isCheckingOut) {
+      final target = _requestedCustomerId;
+      await _applyCustomer(target);
+      if (mounted && _requestedCustomerId == target) {
+        setState(() => _hasCustomerRequest = false);
+      }
+    }
+    if (mounted && _hasCustomerRequest) {
+      setState(() => _hasCustomerRequest = false);
+    }
+  }
+
+  Future<void> _applyCustomer(int? customerId) async {
     if (_isRepricing || _isCheckingOut) return;
     setState(() => _isRepricing = true);
     try {
@@ -2992,7 +3019,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                 barcodeFocus: _barcodeFocusNode,
                                 catalogFocus: _catalogFocusNode,
                                 selectedCategoryId: _selectedCategoryId,
-                                customerId: _selectedCustomerId,
+                                customerId:
+                                    _isRepricing && _hasCustomerRequest
+                                    ? _requestedCustomerId
+                                    : _selectedCustomerId,
                                 subtotal: _subtotal,
                                 discount: _discount,
                                 deliveryFee: _deliveryFee,

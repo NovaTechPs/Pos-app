@@ -62,6 +62,8 @@ void main() {
     bool Function()? hasAddedBarcode,
     List<dynamic> Function()? heldOrders,
     Map<String, dynamic>? Function(http.Request)? savedInvoice,
+    List<Map<String, dynamic>> extraCustomers = const [],
+    Future<void> Function(http.Request)? beforeProducts,
   }) {
     ApiClient.client = MockClient((request) async {
       onRequest?.call(request);
@@ -78,10 +80,12 @@ void main() {
         return response({
           'customers': [
             {'id': 5, 'name': customerName?.call() ?? 'عميل مسجل'},
+            ...extraCustomers,
           ],
         });
       }
       if (request.url.path.endsWith('/pos/products')) {
+        await beforeProducts?.call(request);
         return response({
           if (lineContract) 'pos_line_contract_version': 2,
           'can_sell_below_cost': ?canSellBelowCost,
@@ -2025,6 +2029,66 @@ void main() {
       expect(held?['customer_id'], 5);
       expect(held?['subtotal'], 12);
       expect((held?['items'] as List).single['price'], 12);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'a customer picked while prices still load is shown at once and is not dropped',
+    (tester) async {
+      Map<String, dynamic>? held;
+      final slowPrices = Completer<void>();
+      mockServer(
+        onHold: (body) => held = body,
+        extraCustomers: [
+          {'id': 6, 'name': 'عميل ثان'},
+        ],
+        beforeProducts: (request) async {
+          if (request.url.queryParameters['customer_id'] == '5') {
+            await slowPrices.future;
+          }
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('عميل نقدي'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('عميل مسجل').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.text('عميل مسجل'),
+        findsOneWidget,
+        reason: 'the picked customer shows while its prices load',
+      );
+
+      // A second pick while the first customer's prices are still loading. The screen blocks
+      // taps meanwhile, so this goes through the workspace callback (as a shortcut would).
+      tester.widget<PosWorkspace>(find.byType(PosWorkspace)).onCustomer(6);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('عميل ثان'), findsOneWidget);
+
+      slowPrices.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('عميل ثان'),
+        findsOneWidget,
+        reason: 'the latest pick wins once the slow reload ends',
+      );
+
+      await tester.tap(find.byTooltip('تعليق الفاتورة'));
+      await tester.pumpAndSettle();
+      await confirmHold(tester);
+      expect(held?['customer_id'], 6);
+      expect((held?['items'] as List).single['price'], 10);
       expect(tester.takeException(), isNull);
     },
   );
