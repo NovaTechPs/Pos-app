@@ -10,6 +10,38 @@ import 'package:waslapos_app/services/barcode_label_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('the receipt prints identical lines once with their quantity added', () {
+    final brush = {
+      'product_id': 1,
+      'name': 'فرشاية اسنان',
+      'unit': 'قطعة',
+      'quantity': 1,
+      'price': 1,
+    };
+    final merged = ReceiptBuilder.mergeLines([
+      for (var i = 0; i < 6; i++) Map<String, dynamic>.from(brush),
+      {'product_id': 2, 'name': 'مقص اظافر', 'quantity': 1, 'price': 3},
+      {...brush, 'price': 2},
+      {...brush, 'gift': true, 'price': 0},
+      {...brush, 'quantity': 2, 'promotion_total': 1.5},
+    ]);
+
+    expect(
+      [
+        for (final line in merged)
+          (line['name'], line['quantity'], line['price']),
+      ],
+      [
+        ('فرشاية اسنان', 6.0, 1),
+        ('مقص اظافر', 1, 3),
+        ('فرشاية اسنان', 1, 2),
+        ('فرشاية اسنان', 1, 0),
+        ('فرشاية اسنان', 2, 1),
+      ],
+    );
+    expect(merged.last['promotion_total'], 1.5);
+    expect(brush['quantity'], 1, reason: 'the cart lines stay untouched');
+  });
   test(
     'reference invoice includes partial payment and final account balance',
     () async {

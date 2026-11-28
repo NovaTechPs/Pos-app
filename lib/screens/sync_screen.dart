@@ -43,9 +43,7 @@ class _SyncScreenState extends State<SyncScreen> {
       final store = ApiClient.offlineStore;
       final hasCatalog =
           await store?.hasCached(
-            Uri.parse(
-              '${ApiConfig.baseUrl}/pos/products?branch_id=$_branchId',
-            ),
+            Uri.parse('${ApiConfig.baseUrl}/pos/products?branch_id=$_branchId'),
           ) ??
           false;
       final shift = await store?.cached(

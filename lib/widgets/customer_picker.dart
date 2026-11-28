@@ -14,7 +14,11 @@ class CustomerPicker extends StatelessWidget {
     this.label,
     this.onRefresh,
     this.appearance,
+    this.webDialog = false,
   });
+
+  /// Opens the web POS «اختيار الزبون» window instead of the plain search dialog.
+  final bool webDialog;
 
   final List<dynamic> customers;
   final int? value;
@@ -44,6 +48,15 @@ class CustomerPicker extends StatelessWidget {
             final isRefreshing =
                 snapshot.connectionState == ConnectionState.waiting;
 
+            if (webDialog) {
+              return _webPicker(
+                context,
+                matches: matches,
+                refreshing: isRefreshing,
+                failed: snapshot.hasError,
+                onQuery: (value) => update(() => query = value),
+              );
+            }
             return AlertDialog(
               title: const Text('اختيار الزبون أو المورد'),
               content: SizedBox(
@@ -136,6 +149,199 @@ class CustomerPicker extends StatelessWidget {
       ),
     );
     if (chosen != null) onChanged(chosen == 0 ? null : chosen);
+  }
+
+  static const _slate900 = Color(0xFF0F172A);
+  static const _slate500 = Color(0xFF64748B);
+  static const _slate400 = Color(0xFF94A3B8);
+  static const _slate100 = Color(0xFFF1F5F9);
+  static const _blue200 = Color(0xFFBFDBFE);
+  static const _blue500 = Color(0xFF3B82F6);
+  static const _blue600 = Color(0xFF2563EB);
+
+  /// The web POS customer window: title and hint, a close ×, a search box and
+  /// rows of name · phone · «اختيار». «عميل نقدي», always first, leaves the sale without a customer.
+  Widget _webPicker(
+    BuildContext context, {
+    required List<_CustomerSearchEntry> matches,
+    required bool refreshing,
+    required bool failed,
+    required ValueChanged<String> onQuery,
+  }) {
+    Widget row({
+      required String title,
+      required String subtitle,
+      required VoidCallback onTap,
+      Key? key,
+    }) => ListTile(
+      key: key,
+      onTap: onTap,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      hoverColor: const Color(0xFFEFF6FF),
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w900,
+          color: _slate900,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        maxLines: 1,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: _slate400,
+        ),
+      ),
+      trailing: const Text(
+        'اختيار',
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: _blue600,
+        ),
+      ),
+    );
+
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 576, maxHeight: 520),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 12, 14),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: _slate100)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'اختيار الزبون',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: _slate900,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          failed
+                              ? 'تعذر تحديث القائمة؛ تظهر النسخة المحفوظة.'
+                              : 'يمكنك ترك الفاتورة بدون زبون',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: _slate500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (refreshing)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: 'إغلاق',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, color: _slate400, size: 22),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: TextField(
+                key: const Key('customer-picker-search'),
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                onChanged: onQuery,
+                style: const TextStyle(fontSize: 14, color: _slate900),
+                decoration: InputDecoration(
+                  hintText: 'ابحث باسم الزبون أو الهاتف...',
+                  hintStyle: const TextStyle(fontSize: 14, color: _slate400),
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: _blue200),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: _blue500, width: 1.4),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: row(
+                key: const Key('customer-picker-none'),
+                title: 'عميل نقدي',
+                subtitle: 'فاتورة بدون زبون',
+                onTap: () => Navigator.pop(context, 0),
+              ),
+            ),
+            Flexible(
+              child: matches.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'لا يوجد زبون مطابق',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: _slate400),
+                      ),
+                    )
+                  : Scrollbar(
+                      thumbVisibility: true,
+                      child: ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                        itemExtent: 68,
+                        itemCount: matches.length,
+                        itemBuilder: (context, index) {
+                          final customer = matches[index].customer;
+                          final phone = '${customer['phone'] ?? ''}'.trim();
+                          return row(
+                            title: '${customer['name']}',
+                            subtitle: phone.isEmpty ? 'بدون هاتف' : phone,
+                            onTap: () => Navigator.pop(
+                              context,
+                              SaleData.id(customer['id']),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   static List<_CustomerSearchEntry> _search(

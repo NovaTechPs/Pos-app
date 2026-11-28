@@ -79,6 +79,7 @@ class _PosShellState extends State<PosShell> {
   @override
   void initState() {
     super.initState();
+    DesktopPosViewport.load();
     if (_isAndroid) {
       _automaticSync = AutomaticSync()..start();
     }
@@ -218,12 +219,34 @@ class _PosShellState extends State<PosShell> {
                     ),
                     PopupMenuButton<String>(
                       onSelected: (title) {
+                        final size = DesktopPosViewport.sizes.entries
+                            .where((entry) => entry.value == title)
+                            .firstOrNull;
+                        if (size != null) {
+                          DesktopPosViewport.choose(size.key);
+                          return;
+                        }
                         final screen = _departments[title];
                         if (screen != null) open(title, screen);
                       },
                       itemBuilder: (_) => [
                         for (final title in _departments.keys)
                           PopupMenuItem(value: title, child: Text(title)),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem<String>(
+                          enabled: false,
+                          height: 32,
+                          child: Text('حجم العرض'),
+                        ),
+                        for (final entry in DesktopPosViewport.sizes.entries)
+                          CheckedPopupMenuItem(
+                            key: ValueKey('display-size-${entry.key}'),
+                            value: entry.value,
+                            checked:
+                                DesktopPosViewport.displaySize.value ==
+                                entry.key,
+                            child: Text(entry.value),
+                          ),
                       ],
                       child: const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8),

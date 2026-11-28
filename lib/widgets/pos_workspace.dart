@@ -78,7 +78,11 @@ class PosWorkspace extends StatefulWidget {
     this.onInvoiceSearch,
     this.recipientName = '',
     this.onRecipientName,
+    this.returnMode = false,
   });
+
+  /// Web «وضع المرتجع»: the lines being entered are returned, not sold.
+  final bool returnMode;
 
   /// Desktop toolbar search: opens a saved invoice by number or ID, like the web POS.
   final ValueChanged<String>? onInvoiceSearch;
@@ -174,19 +178,46 @@ class _PosWorkspaceState extends State<PosWorkspace> {
         node: _cartKeyboard.node(row, col),
         quantity: col == 0,
         readOnly: col != 0 && widget.cart[row]['gift'] == true,
-        onKey: (event) => _cartKeyboard.handle(
-          event,
-          row,
-          col,
-          widget.cart.length,
-          widget.barcodeFocus,
-        ),
+        onKey: (event) {
+          if (event.logicalKey == LogicalKeyboardKey.f7) {
+            return _removeFocusedLine(event, row, col);
+          }
+          return _cartKeyboard.handle(
+            event,
+            row,
+            col,
+            widget.cart.length,
+            widget.barcodeFocus,
+          );
+        },
         onValue: (value) => widget.onLineValue?.call(
           row,
           ['quantity', 'price', 'subtotal'][col],
           value,
         ),
       );
+
+  /// F7 deletes the cart line being edited and moves to the line that takes
+  /// its place (or the one above), as on the web; an empty cart returns to
+  /// the barcode.
+  KeyEventResult _removeFocusedLine(KeyEvent event, int row, int col) {
+    if (event is KeyUpEvent) return KeyEventResult.handled;
+    if (event is KeyRepeatEvent ||
+        widget.busy ||
+        widget.repricing ||
+        row >= widget.cart.length) {
+      return KeyEventResult.handled;
+    }
+    widget.onRemove(row);
+    // After the screen's own barcode-focus restore, which is also post-frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.cart.isEmpty) return;
+      final next = row < widget.cart.length ? row : widget.cart.length - 1;
+      _cartKeyboard.focus(next, col);
+    });
+    return KeyEventResult.handled;
+  }
+
   bool _showCart = false;
   String _catalogQuery = '';
   final _catalogSearch = TextEditingController();
@@ -806,7 +837,11 @@ class _PosWorkspaceState extends State<PosWorkspace> {
             ],
           ),
           const SizedBox(height: 8),
-          _amount('الإجمالي', widget.total, bold: true),
+          _amount(
+            widget.returnMode ? 'قيمة المرتجع' : 'الإجمالي',
+            widget.total,
+            bold: true,
+          ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -828,8 +863,17 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                   onPressed: widget.cart.isEmpty || _discountError != null
                       ? null
                       : widget.onCheckout,
-                  icon: const Icon(Icons.payments_outlined),
-                  label: const Text('إتمام البيع'),
+                  icon: Icon(
+                    widget.returnMode
+                        ? Icons.assignment_return
+                        : Icons.payments_outlined,
+                  ),
+                  label: Text(widget.returnMode ? 'حفظ المرتجع' : 'إتمام البيع'),
+                  style: widget.returnMode
+                      ? FilledButton.styleFrom(
+                          backgroundColor: Colors.red.shade700,
+                        )
+                      : null,
                 ),
               ),
             ],
@@ -994,6 +1038,39 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                   selected: {_showCart},
                   onSelectionChanged: (selection) =>
                       setState(() => _showCart = selection.first),
+                ),
+              ),
+            if (widget.returnMode)
+              Material(
+                key: const Key('pos-return-mode-banner'),
+                color: Colors.red.shade50,
+                child: InkWell(
+                  onTap: widget.actions['مرتجع'],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.assignment_return, color: Colors.red.shade700),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'وضع المرتجع مفعل — أضف الأصناف ثم احفظ لصرف المبلغ',
+                            style: TextStyle(
+                              color: Colors.red.shade800,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'إلغاء',
+                          style: TextStyle(color: Colors.red.shade800),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             Expanded(

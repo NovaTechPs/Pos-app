@@ -426,13 +426,15 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                 ),
                 gap,
                 _webButton(
-                  'مرتجع',
-                  flex: 88,
-                  onTap: widget.actions['مرتجعات المبيعات'],
+                  widget.returnMode ? 'وضع المرتجع مفعل' : 'مرتجع',
+                  flex: widget.returnMode ? 140 : 88,
+                  onTap:
+                      widget.actions['مرتجع'] ??
+                      widget.actions['مرتجعات المبيعات'],
                   icon: '↩',
-                  background: Colors.white,
-                  foreground: _Web.slate700,
-                  border: _line,
+                  background: widget.returnMode ? _Web.red600 : Colors.white,
+                  foreground: widget.returnMode ? Colors.white : _Web.slate700,
+                  border: widget.returnMode ? _Web.red600 : _line,
                 ),
                 gap,
                 _webButton(
@@ -500,6 +502,17 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                           foreground: _Web.emerald700,
                           weight: FontWeight.w900,
                         ),
+                        if (widget.returnMode) ...[
+                          gap,
+                          _webPill(
+                            'مرتجع نقدي — أضف الأصناف ثم احفظ لصرف المبلغ',
+                            icon: '↩',
+                            background: _Web.rose50,
+                            border: _Web.rose200,
+                            foreground: _Web.rose700,
+                            weight: FontWeight.w900,
+                          ),
+                        ],
                         gap,
                         _webPill(_Web.date(today), icon: '📅'),
                         gap,
@@ -746,6 +759,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                           placeholder: 'إضافة زبون للفاتورة',
                           onRefresh: widget.onRefreshCustomers,
                           onChanged: widget.onCustomer,
+                          webDialog: true,
                           appearance: (name, chosen) => Container(
                             height: 38,
                             decoration: BoxDecoration(
@@ -1997,25 +2011,50 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   ),
                 ),
               ),
-        Center(
-          child: InkWell(
-            onTap: () => widget.onRemove(index),
-            borderRadius: BorderRadius.circular(8),
-            child: Tooltip(
-              message: 'حذف الصنف',
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Text(
-                  '×',
-                  style: _Web.text(
-                    18,
-                    weight: FontWeight.w900,
-                    color: _Web.rose500,
+        // Web: an edit pen above the red ×; both act on the local cart, so they work offline.
+        Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (widget.onEditLine != null)
+              InkWell(
+                key: ValueKey('pos-edit-line-icon-$index'),
+                onTap: () => widget.onEditLine!(index),
+                borderRadius: BorderRadius.circular(8),
+                child: const Tooltip(
+                  message: 'تعديل الصنف',
+                  child: Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.edit_note_outlined,
+                      size: 20,
+                      color: _Web.slate400,
+                    ),
+                  ),
+                ),
+              ),
+            InkWell(
+              key: ValueKey('pos-remove-line-$index'),
+              onTap: () => widget.onRemove(index),
+              borderRadius: BorderRadius.circular(8),
+              child: Tooltip(
+                message: 'حذف الصنف',
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    '×',
+                    style: _Web.text(
+                      18,
+                      weight: FontWeight.w900,
+                      color: _Web.rose500,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
       ]),
     );

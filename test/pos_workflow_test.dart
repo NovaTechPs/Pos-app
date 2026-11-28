@@ -1198,6 +1198,74 @@ void main() {
   );
 
   testDesktopWidgets(
+    'return mode saves a cash return like the web, then goes back to selling',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await ApiClient.saveSession(
+        token: 'cached-token',
+        session: {'user': user},
+      );
+      Map<String, dynamic>? sent;
+      mockServer(
+        lineContract: true,
+        onSale: (body) async {
+          sent = body;
+          return response({
+            'order': {
+              'id': 90,
+              'invoice_number': 'RET-90',
+              'type': 'return',
+              'total': -20,
+            },
+          }, 201);
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      var workspace = tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      workspace.actions['مرتجع']!();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<PosWorkspace>(find.byType(PosWorkspace)).returnMode,
+        isTrue,
+      );
+      expect(find.text('وضع المرتجع مفعل'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      tester.widget<PosWorkspace>(find.byType(PosWorkspace)).onCheckout();
+      await tester.pumpAndSettle();
+      expect(find.text('تأكيد المرتجع'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('return-condition-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('تالف').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('return-reason')), 'مكسور');
+      await tester.tap(find.byKey(const Key('return-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(sent?['type'], 'return');
+      expect(sent?['total_amount'], -10);
+      expect(sent?['paid_amount'], 10);
+      expect(sent?['reason'], 'مكسور');
+      final item = (sent?['items'] as List).single as Map;
+      expect(item['product_id'], 1);
+      expect(item['quantity'], -1);
+      expect(item['condition'], 'damaged');
+      workspace = tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      expect(workspace.returnMode, isFalse);
+      expect(workspace.cart, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
     'reconnection automatically sends an unsent offline invoice only once',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
@@ -1478,6 +1546,54 @@ void main() {
       await tester.pumpAndSettle();
       expect(heldReads, 1);
       expect(find.text('لا توجد فواتير معلقة'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'F7 deletes the focused cart line and keeps editing the next one, as on the web',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer(catalogSize: 3);
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      for (final code in ['00123', 'ITEM3']) {
+        await tester.enterText(
+          find.byKey(const Key('pos-barcode-input')),
+          code,
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+      }
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      expect(workspace().cart, hasLength(2));
+      final second = workspace().cart[1];
+      // F7 from the barcode field does nothing: no line is being edited.
+      await tester.sendKeyEvent(LogicalKeyboardKey.f7);
+      await tester.pumpAndSettle();
+      expect(workspace().cart, hasLength(2));
+      // Arrow up edits the last line; arrow up again the first.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.f7);
+      await tester.pumpAndSettle();
+      expect(workspace().cart, [second]);
+      EditableText cell(int row) => tester.widget<EditableText>(
+        find.descendant(
+          of: find.byKey(ValueKey('pos-cart-$row-0')),
+          matching: find.byType(EditableText),
+        ),
+      );
+      expect(cell(0).focusNode.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f7);
+      await tester.pumpAndSettle();
+      expect(workspace().cart, isEmpty);
+      expect(workspace().barcodeFocus.hasFocus, isTrue);
       expect(tester.takeException(), isNull);
     },
   );

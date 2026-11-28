@@ -63,6 +63,7 @@ void main() {
         final focus = FocusNode();
         addTearDown(controller.dispose);
         addTearDown(focus.dispose);
+        final edited = <int>[], removed = <int>[];
         final theme = const bool.fromEnvironment('WRITE_UI_PREVIEWS')
             ? AppTheme.light.copyWith(
                 textTheme: AppTheme.light.textTheme.apply(
@@ -124,7 +125,8 @@ void main() {
                     onCustomer: (_) {},
                     onAdd: (_) => true,
                     onQuantity: (_, _) {},
-                    onRemove: (_) {},
+                    onRemove: removed.add,
+                    onEditLine: edited.add,
                     onDiscount: (_) {},
                     onPayment: (_) {},
                     onCheckout: () {},
@@ -154,6 +156,13 @@ void main() {
                 .writeAsBytesSync(bytes!.buffer.asUint8List());
             image.dispose();
           });
+        }
+        if (size.width >= 1280) {
+          // The invoice row's pen and × edit and remove the line locally (offline too).
+          await tester.tap(find.byKey(const ValueKey('pos-edit-line-icon-0')));
+          await tester.tap(find.byKey(const ValueKey('pos-remove-line-0')));
+          expect(edited, [0]);
+          expect(removed, [0]);
         }
         if (size.width < 1050) {
           await tester.tap(find.text('السلة (1)'));

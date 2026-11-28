@@ -36,6 +36,8 @@ import '../services/checkout_service.dart';
 import '../services/api_config.dart';
 import '../services/printer_service.dart';
 import 'returns_screen.dart';
+import '../widgets/cash_return_dialog.dart';
+import '../services/pos_sounds.dart';
 import '../services/shift_service.dart';
 import '../services/statement_service.dart';
 import 'barcode_scan_screen.dart';
@@ -110,6 +112,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   double? _discountPercent;
   bool _discountValid = true;
   bool _tenderValid = true;
+
+  /// Web «وضع المرتجع»: the invoice being entered is a cash return.
+  bool _returnMode = false;
   final double _taxRate = 0;
   String _paymentMethod = 'cash';
   final TextEditingController _barcodeController = TextEditingController();
@@ -177,6 +182,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       'held_order_id': _activeHeldOrderId,
       'invoice_id': _editingInvoiceId,
       'local_held_id': _localHeldId,
+      'return_mode': !viewing && _returnMode,
     };
     final signature = jsonEncode(draft);
     if (signature == _lastDraft) return;
@@ -396,6 +402,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         _activeHeldOrderId = SaleData.id(draft['held_order_id']);
         _editingInvoiceId = SaleData.id(draft['invoice_id']);
         _localHeldId = draft['local_held_id'] as String?;
+        _returnMode = draft['return_mode'] == true;
       }
     } catch (_) {
       if (mounted) {
@@ -876,6 +883,27 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Web «مرتجع»: switches the current invoice between a sale and a cash
+  /// return; the lines stay, and saving a return pays the money out.
+  void _toggleReturnMode() {
+    if (_refuseWhileViewing()) return;
+    if (_isCheckingOut) return;
+    if (!_returnMode && _editingInvoiceId != null) {
+      _showMessage(
+        'لا يمكن تحويل فاتورة محفوظة إلى مرتجع. ابدأ فاتورة جديدة.',
+        isError: true,
+      );
+      return;
+    }
+    setState(() => _returnMode = !_returnMode);
+    _showMessage(
+      _returnMode
+          ? 'وضع المرتجع مفعل — أضف الأصناف ثم احفظ لصرف المبلغ.'
+          : 'تم إلغاء وضع المرتجع.',
+    );
+    _restoreBarcodeFocus();
+  }
+
   Future<void> _showReturnDialog() async {
     await PosShell.open(
       context,
@@ -1326,6 +1354,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   Future<void> _saveHeldInvoice() async {
     if (_refuseWhileViewing()) return;
     if (_holdPromptOpen) return;
+    if (_returnMode) {
+      _showMessage('احفظ المرتجع أو ألغِ وضع المرتجع قبل التعليق.', isError: true);
+      return;
+    }
     if (_editingInvoiceId != null) {
       _showMessage(
         'احفظ تعديل الفاتورة السابقة أو ابدأ فاتورة جديدة أولاً.',
@@ -1741,6 +1773,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         });
       }
     });
+    PosSounds.added();
     _restoreBarcodeFocus();
     return true;
   }
@@ -1763,6 +1796,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       _cart[index]['quantity'] += delta;
       if (_cart[index]['quantity'] <= 0) {
         _cart.removeAt(index);
+        PosSounds.removed();
       }
       if (_cart.isEmpty) {
         _discountPercent = null;
@@ -1804,6 +1838,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     }
     if (_cart.isEmpty || _isCheckingOut || _isRepricing) return;
     if (await _confirmReplaceCart(clear: true) && mounted) {
+      PosSounds.removed();
       setState(() {
         _cart.clear();
         _invoiceNotes = '';
@@ -1823,6 +1858,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
 
   void _removeItem(int index) {
     if (_refuseWhileViewing()) return;
+    PosSounds.removed();
     setState(() {
       _cart.removeAt(index);
       if (_cart.isEmpty) {
@@ -2644,9 +2680,18 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       _showMessage('اتصل بالخادم لحفظ تعديل فاتورة سابقة.', isError: true);
       return;
     }
-    if (!_tenderValid) {
+    // A return pays money out; its amount is set in the return window.
+    if (!_returnMode && !_tenderValid) {
       _showMessage(
         'النقد المستلم غير صالح أو أقل من إجمالي الفاتورة.',
+        isError: true,
+      );
+      return;
+    }
+    if (_returnMode &&
+        (_editingInvoiceId != null || _deliveryFee > 0 || _discount > 0)) {
+      _showMessage(
+        'المرتجع النقدي لا يقبل خصماً أو توصيلاً أو تعديل فاتورة محفوظة.',
         isError: true,
       );
       return;
@@ -2678,7 +2723,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       return;
     }
     // As on the web, a line priced under its cost needs `pos.sell_below_cost` and a confirmation.
-    final belowCost = belowCostLines(_cart);
+    final belowCost = _returnMode
+        ? const <Map<String, dynamic>>[]
+        : belowCostLines(_cart);
     if (belowCost.isNotEmpty) {
       if (!_posService.canSellBelowCost) {
         _showMessage('لا تملك صلاحية البيع بأقل من التكلفة.', isError: true);
@@ -2710,8 +2757,40 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     final delivery = _deliveryFee > 0 && _deliveryDetails?.isComplete == true
         ? _deliveryDetails
         : null;
-    final serverItems = _serverItems();
+    var serverItems = _serverItems();
     if (serverItems == null) return;
+    final returning = _returnMode;
+    CashReturnDecision? cashReturn;
+    if (returning) {
+      final names = {
+        for (final line in _cart)
+          SaleData.id(line['product_id']): line['name'],
+      };
+      cashReturn = await showCashReturnDialog(
+        context,
+        lines: [
+          for (final item in serverItems)
+            {...item, 'name': names[SaleData.id(item['product_id'])]},
+        ],
+        total: _grandTotal,
+        paymentMethod: _paymentMethod,
+        hasCustomer: _selectedCustomerId != null,
+      );
+      if (!mounted) return;
+      if (cashReturn == null) {
+        _restoreBarcodeFocus();
+        return;
+      }
+      // As on the web, a return is an invoice with negative quantities.
+      serverItems = [
+        for (final (index, item) in serverItems.indexed)
+          {
+            ...item,
+            'quantity': -(SaleData.number(item['quantity']) ?? 0),
+            'condition': cashReturn.conditions[index],
+          },
+      ];
+    }
     setState(() => _isCheckingOut = true);
     if (printReceipt) {
       unawaited(
@@ -2734,13 +2813,19 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           if (_selectedCustomerId != null) 'customer_id': _selectedCustomerId,
           if (_recipientName.trim().isNotEmpty)
             'customer_name': _recipientName.trim(),
-          'subtotal': _subtotal,
+          'subtotal': returning ? -_subtotal : _subtotal,
           'tax_amount': _taxAmount,
           'discount': _discount,
           'delivery_fee': _deliveryFee,
-          'total_amount': _grandTotal,
+          'total_amount': returning ? -_grandTotal : _grandTotal,
           if (_invoiceNotes.isNotEmpty) 'notes': _invoiceNotes,
-          'payment_method': _paymentMethod,
+          'payment_method': cashReturn?.paymentMethod ?? _paymentMethod,
+          if (cashReturn != null) ...{
+            'type': 'return',
+            'is_return': true,
+            'paid_amount': cashReturn.refund,
+            if (cashReturn.reason.isNotEmpty) 'reason': cashReturn.reason,
+          },
           'items': serverItems,
           ...?delivery?.toPayload(),
         },
@@ -2775,6 +2860,8 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           _discountValid = true;
           _searchQuery = '';
           _barcodeController.clear();
+          // As on the web, the next invoice is a sale again.
+          _returnMode = false;
         });
       }
       if (result['success'] == true) {
@@ -2806,7 +2893,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         };
         if (!mounted) return;
         _showMessage(
-          '${result['queued'] == true ? 'حُفظت محليًا بانتظار المزامنة' : 'تم حفظ الفاتورة'}: ${order['invoice_number'] ?? order['id']}'
+          '${result['queued'] == true ? 'حُفظت محليًا بانتظار المزامنة' : returning ? 'تم حفظ المرتجع' : 'تم حفظ الفاتورة'}: ${order['invoice_number'] ?? order['id']}'
           '${result['local_save_failed'] == true ? '؛ تعذر حفظ النسخة المحلية' : ''}',
         );
         setState(() => _isCheckingOut = false);
@@ -3001,6 +3088,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                 embedded: PosShell.contains(context),
                                 onInvoiceSearch: (text) =>
                                     _browseInvoice(searchText: text),
+                                returnMode: _returnMode,
                                 recipientName: _recipientName,
                                 onRecipientName: (name) {
                                   _recipientName = name;
@@ -3122,6 +3210,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                   'حفظ': () => _checkout(printReceipt: false),
                                   'حفظ وطباعة': () =>
                                       _checkout(printReceipt: true),
+                                  'مرتجع': _toggleReturnMode,
                                   'مرتجعات المبيعات': _showReturnDialog,
                                   'تسجيل مصروف': _showExpenseDialog,
                                   'سند قبض': _showReceiptDialog,

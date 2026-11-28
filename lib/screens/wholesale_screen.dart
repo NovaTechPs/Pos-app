@@ -34,6 +34,35 @@ class WholesaleScreen extends StatefulWidget {
   final bool salesInvoice;
   @override
   State<WholesaleScreen> createState() => _WholesaleScreenState();
+
+  /// The printed lines of a saved invoice. A queued (offline) invoice keeps
+  /// only the payload lines — product id, quantity and price — so names and
+  /// units come from the loaded [products].
+  static List<Map<String, dynamic>> receiptLines(
+    Map<String, dynamic> order,
+    List<dynamic> products,
+  ) {
+    final byId = <int, Map>{
+      for (final raw in products)
+        if (raw is Map && SaleData.id(raw['id']) != null)
+          SaleData.id(raw['id'])!: raw,
+    };
+    return (order['items'] as List? ?? []).whereType<Map>().map((r) {
+      final product = r['product'] is Map
+          ? r['product'] as Map
+          : byId[SaleData.id(r['product_id'])];
+      return <String, dynamic>{
+        'name': product?['name'] ?? r['name'] ?? 'صنف',
+        'price': SaleData.number(r['unit_price'] ?? r['price']) ?? 0,
+        'quantity': SaleData.number(r['quantity']) ?? 0,
+        'unit': r['unit'] ?? product?['unit'],
+        'product_number':
+            r['product_number'] ??
+            product?['product_number'] ??
+            r['product_id'],
+      };
+    }).toList();
+  }
 }
 
 class _WholesaleScreenState extends State<WholesaleScreen>
@@ -599,20 +628,7 @@ class _WholesaleScreenState extends State<WholesaleScreen>
   }
 
   List<Map<String, dynamic>> _receiptItems(Map<String, dynamic> order) =>
-      (order['items'] as List? ?? [])
-          .map(
-            (r) => <String, dynamic>{
-              'name': r['product']?['name'] ?? r['name'] ?? 'صنف',
-              'price': number(r['unit_price'] ?? r['price']),
-              'quantity': number(r['quantity']),
-              'unit': r['unit'] ?? r['product']?['unit'],
-              'product_number':
-                  r['product_number'] ??
-                  r['product']?['product_number'] ??
-                  r['product_id'],
-            },
-          )
-          .toList();
+      WholesaleScreen.receiptLines(order, _products);
   Future<void> _print(
     Map<String, dynamic> order, {
     bool share = false,
@@ -755,9 +771,13 @@ class _WholesaleScreenState extends State<WholesaleScreen>
       } catch (_) {}
       if (!mounted) return;
       if (result['success'] == true) {
-        final order = PaymentSummary.saved(
+        var order = PaymentSummary.saved(
           Map<String, dynamic>.from(result['order']),
         );
+        if (result['queued'] != true) {
+          order = await _ensureLinkedReceipt(order, rawPaid);
+          if (!mounted) return;
+        }
         final whatsapp = _whatsapp;
         _lastSaved = order;
         _reset();
@@ -785,6 +805,54 @@ class _WholesaleScreenState extends State<WholesaleScreen>
       _message('تعذر الحفظ: $e');
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// «الدفعة» is a receipt voucher linked to the invoice. When the server saves
+  /// the invoice without that voucher, it is set through the invoice's receipt
+  /// endpoint (the one «تعديل سند الفاتورة» uses), which sets the linked
+  /// voucher's amount, so it never adds a second payment.
+  Future<Map<String, dynamic>> _ensureLinkedReceipt(
+    Map<String, dynamic> order,
+    double paid,
+  ) async {
+    final customerId = _customerId;
+    final orderId = SaleData.id(order['id']);
+    if (customerId == null || orderId == null || paid <= .005) return order;
+    final linked = order['linked_receipt'];
+    if (linked is Map && PaymentSummary.matches(linked['amount'], paid)) {
+      return order;
+    }
+    final date = DateTime.now();
+    try {
+      final result = await _service.updateInvoiceReceipt(
+        salesInvoice: widget.salesInvoice,
+        orderId: orderId,
+        payload: {
+          'branch_id': _branchId,
+          'customer_id': customerId,
+          'amount': paid,
+          'payment_method': _paymentMethod,
+          'payment_date':
+              '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+          'notes': _notesController.text.trim(),
+        },
+      );
+      final rawOrder = result['order'];
+      if (rawOrder is! Map) return order;
+      final voucher = result['voucher'];
+      return PaymentSummary.saved({
+        ...order,
+        ...Map<String, dynamic>.from(rawOrder),
+        'linked_receipt': voucher is Map
+            ? Map<String, dynamic>.from(voucher)
+            : null,
+      });
+    } catch (e) {
+      _message(
+        'حُفظت الفاتورة ${order['invoice_number'] ?? ''} لكن تعذر حفظ سند الدفعة: $e — أضفه من «تعديل سند الفاتورة».',
+      );
+      return order;
     }
   }
 
@@ -1613,10 +1681,10 @@ class _WholesaleScreenState extends State<WholesaleScreen>
         enabled: !_locked && _invoice == null,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         decoration: InputDecoration(
-          labelText: 'المدفوع',
+          labelText: 'الدفعة',
           hintText: '0.00',
           helperText: _invoice == null
-              ? null
+              ? 'سند قبض يُحفظ مع الفاتورة ويرتبط بها'
               : 'عدّلها من زر «تعديل السند» أعلى الفاتورة.',
         ),
         onChanged: (_) => _changed(),

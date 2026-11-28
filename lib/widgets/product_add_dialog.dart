@@ -78,6 +78,11 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
     text: widget.price.toStringAsFixed(2),
   );
   late final _quantity = TextEditingController(text: _format(widget.minimum));
+  // Quantity opens focused with its value selected so typing replaces it.
+  late final FocusNode _quantityFocus = FocusNode()
+    ..addListener(() {
+      if (_quantityFocus.hasFocus) _selectAll(_quantity);
+    });
   final _form = GlobalKey<FormState>();
   String _format(double value) =>
       value == value.roundToDouble() ? '${value.toInt()}' : '$value';
@@ -98,6 +103,7 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
   void dispose() {
     _price.dispose();
     _quantity.dispose();
+    _quantityFocus.dispose();
     super.dispose();
   }
 
@@ -352,6 +358,8 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
                   ),
                 ),
                 const SizedBox(height: 18),
+                _quantityControls(green, total),
+                const SizedBox(height: 18),
                 TextFormField(
                   key: const Key('add-product-price'),
                   controller: _price,
@@ -387,8 +395,6 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                _quantityControls(green, total),
-                const SizedBox(height: 12),
                 Row(
                   children: [
                     const Text(
@@ -534,7 +540,8 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
             child: TextFormField(
               key: const Key('add-product-quantity'),
               controller: _quantity,
-              autofocus: false,
+              focusNode: _quantityFocus,
+              autofocus: true,
               selectAllOnFocus: true,
               onTap: () => _selectAll(_quantity),
               textAlign: TextAlign.center,

@@ -116,6 +116,7 @@ class ProductCatalog {
       .replaceAll(_marks, '')
       .replaceAll(_alef, 'ا')
       .replaceAll('ى', 'ي')
+      .replaceAll('ة', 'ه')
       .replaceAll(_spaces, ' ')
       .trim();
 }

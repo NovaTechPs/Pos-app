@@ -52,6 +52,8 @@ void main() {
   double customerBalance = 100;
   bool replaySubmittedPayment = false;
   bool wrongPayment = false;
+  bool serverSkipsReceipt = false;
+  final patches = <String>[];
   http.Response reply(Object data, [int status = 200]) => http.Response.bytes(
     utf8.encode(jsonEncode(data)),
     status,
@@ -65,11 +67,14 @@ void main() {
     customerBalance = 100;
     replaySubmittedPayment = false;
     wrongPayment = false;
+    serverSkipsReceipt = false;
+    patches.clear();
     ApiClient.offline.value = false;
     ApiClient.sessionExpired.value = false;
     await ApiClient.saveSession(token: 'test', session: {'user': user});
     ApiClient.client = MockClient((request) async {
       if (request.method == 'PATCH') {
+        patches.add(request.url.path);
         submittedPath = request.url.path;
         submitted = jsonDecode(request.body);
         final amount = (submitted!['amount'] as num).toDouble();
@@ -127,6 +132,14 @@ void main() {
             'previous_balance': 100,
             'current_balance': 110 - received,
             'party': {...customer, 'current_balance': 110 - received},
+            if (!serverSkipsReceipt &&
+                submitted!['customer_id'] != null &&
+                received > 0)
+              'linked_receipt': {
+                'id': 9,
+                'party_id': submitted!['customer_id'],
+                'amount': received,
+              },
             'items': [],
           },
         }, 201);
@@ -311,8 +324,8 @@ void main() {
       await tester.tap(find.text('حفظ'));
       await tester.pumpAndSettle();
     }
-    await tester.ensureVisible(find.widgetWithText(TextField, 'المدفوع'));
-    await tester.enterText(find.widgetWithText(TextField, 'المدفوع'), '0');
+    await tester.ensureVisible(find.widgetWithText(TextField, 'الدفعة'));
+    await tester.enterText(find.widgetWithText(TextField, 'الدفعة'), '0');
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('حفظ الفاتورة'));
     await tester.tap(find.text('حفظ الفاتورة'));
@@ -363,8 +376,8 @@ void main() {
       await tester.ensureVisible(discount);
       await tester.enterText(discount, '1');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.widgetWithText(TextField, 'المدفوع'));
-      await tester.enterText(find.widgetWithText(TextField, 'المدفوع'), '9');
+      await tester.ensureVisible(find.widgetWithText(TextField, 'الدفعة'));
+      await tester.enterText(find.widgetWithText(TextField, 'الدفعة'), '9');
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('حفظ الفاتورة'));
       await tester.tap(find.text('حفظ الفاتورة'));
@@ -504,7 +517,7 @@ void main() {
         await tester.tap(find.text('حفظ'));
         await tester.pumpAndSettle();
       }
-      final payment = find.widgetWithText(TextField, 'المدفوع');
+      final payment = find.widgetWithText(TextField, 'الدفعة');
       await tester.ensureVisible(payment);
       if (paid != 0) await tester.enterText(payment, '$paid');
       await tester.ensureVisible(find.text('حفظ الفاتورة'));
@@ -543,7 +556,7 @@ void main() {
       await tester.tap(find.text('حفظ'));
       await tester.pumpAndSettle();
     }
-    final payment = find.widgetWithText(TextField, 'المدفوع');
+    final payment = find.widgetWithText(TextField, 'الدفعة');
     await tester.ensureVisible(payment);
     await tester.enterText(payment, '15');
     await tester.pump();
@@ -565,6 +578,52 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });
+  for (final skipped in [false, true]) {
+    testWidgets(
+      'the invoice payment is saved as its linked receipt '
+      '(server ${skipped ? 'skips' : 'creates'} the receipt)',
+      (tester) async {
+        serverSkipsReceipt = skipped;
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: WholesaleScreen(user: user, salesInvoice: true),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('عميل نقدي / عابر'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('عميل تجريبي').last);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('صنف تجريبي').first);
+        await tester.tap(find.text('صنف تجريبي').first);
+        await tester.pumpAndSettle();
+        if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
+          await tester.ensureVisible(find.text('حفظ'));
+          await tester.tap(find.text('حفظ'));
+          await tester.pumpAndSettle();
+        }
+        final payment = find.widgetWithText(TextField, 'الدفعة');
+        await tester.ensureVisible(payment);
+        await tester.enterText(payment, '7');
+        await tester.ensureVisible(find.text('حفظ الفاتورة'));
+        await tester.tap(find.text('حفظ الفاتورة'));
+        await tester.pumpAndSettle();
+        if (skipped) {
+          expect(patches, [endsWith('/pos/invoices/8/receipt')]);
+          expect(submitted?['amount'], 7);
+          expect(submitted?['customer_id'], 1);
+        } else {
+          expect(patches, isEmpty);
+          expect(submitted?['paid_amount'], 7);
+        }
+        expect(find.text('اختلاف في الدفعة المسجلة'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   testWidgets('sales invoices browse and edit through the sales API', (
     tester,
   ) async {
@@ -613,7 +672,7 @@ void main() {
     await openMenu(tester, 'آخر فاتورة');
     await tester.pumpAndSettle();
 
-    final invoicePayment = find.widgetWithText(TextField, 'المدفوع');
+    final invoicePayment = find.widgetWithText(TextField, 'الدفعة');
     await tester.ensureVisible(invoicePayment);
     expect(tester.widget<TextField>(invoicePayment).enabled, isFalse);
     await openMenu(tester, 'تعديل سند الفاتورة');
@@ -658,8 +717,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('31.25'), findsWidgets);
-    await tester.ensureVisible(find.widgetWithText(TextField, 'المدفوع'));
-    await tester.enterText(find.widgetWithText(TextField, 'المدفوع'), '31.25');
+    await tester.ensureVisible(find.widgetWithText(TextField, 'الدفعة'));
+    await tester.enterText(find.widgetWithText(TextField, 'الدفعة'), '31.25');
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('حفظ الفاتورة'));
     await tester.tap(find.text('حفظ الفاتورة'));
@@ -840,4 +899,28 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  test('an offline invoice prints product names, not «صنف»', () {
+    // A queued invoice carries only the payload lines sent to the server.
+    final lines = WholesaleScreen.receiptLines(
+      {
+        'items': [
+          {'product_id': 1, 'quantity': 10, 'price': 3},
+          {'product_id': '2', 'quantity': 10, 'price': 3.5},
+          {'product_id': 99, 'quantity': 1, 'price': 1},
+        ],
+      },
+      [
+        {'id': 1, 'name': 'عصا خشب قصير'},
+        {'id': 2, 'name': 'ابريق عصير', 'unit': 'قطعة'},
+      ],
+    );
+    expect(lines.map((line) => line['name']), [
+      'عصا خشب قصير',
+      'ابريق عصير',
+      'صنف',
+    ]);
+    expect(lines[1]['unit'], 'قطعة');
+    expect(lines[1]['price'], 3.5);
+  });
 }

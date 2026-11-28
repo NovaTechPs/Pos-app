@@ -66,6 +66,25 @@ void main() {
     },
   );
 
+  testWidgets('quantity sits above price and is focused first', (tester) async {
+    await open(tester);
+    final quantity = find.byKey(const Key('add-product-quantity'));
+    final price = find.byKey(const Key('add-product-price'));
+    expect(
+      tester.getTopLeft(quantity).dy,
+      lessThan(tester.getTopLeft(price).dy),
+    );
+    final field = tester.widget<EditableText>(
+      find.descendant(of: quantity, matching: find.byType(EditableText)),
+    );
+    expect(field.focusNode.hasFocus, isTrue);
+    expect(
+      field.controller.selection.extentOffset,
+      field.controller.text.length,
+    );
+    expect(field.controller.selection.baseOffset, 0);
+  });
+
   testWidgets('rejects excess stock and cancellation does not add', (
     tester,
   ) async {

@@ -2,6 +2,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waslapos_app/models/product_catalog.dart';
 
 void main() {
+  test('search treats ة as ه and every alef form as ا', () {
+    final catalog = ProductCatalog([
+      {
+        'products': [
+          {'id': 1, 'name': 'علبة أرز'},
+          {'id': 2, 'name': 'علبه ارز'},
+          {'id': 3, 'name': 'إبريق'},
+        ],
+      },
+    ]);
+    List<Object?> ids(String query) =>
+        catalog.search(query, null).map((product) => product['id']).toList();
+
+    expect(ids('علبة'), [1, 2]);
+    expect(ids('علبه'), [1, 2]);
+    expect(ids('أرز'), [1, 2]);
+    expect(ids('ارز'), [1, 2]);
+    expect(ids('ابريق'), [3]);
+  });
   test(
     'search lists the most stock first and keeps an exact barcode on top',
     () {
