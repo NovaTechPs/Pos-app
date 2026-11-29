@@ -311,6 +311,25 @@ class ApiClient {
         .timeout(const Duration(seconds: 20)),
   );
 
+  static Future<http.Response> put(
+    Uri uri, {
+    Object? body,
+    Map<String, String>? headers,
+  }) async => _observe(
+    client
+        .put(
+          uri,
+          headers: {
+            ...?headers,
+            ...await _headers(uri: uri, body: body),
+          },
+          body: body == null || body is String
+              ? body as String?
+              : jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 20)),
+  );
+
   static Future<http.Response> delete(
     Uri uri, {
     Map<String, String>? headers,

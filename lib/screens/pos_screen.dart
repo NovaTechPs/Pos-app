@@ -25,6 +25,7 @@ import '../models/product_catalog.dart';
 import '../services/api_client.dart';
 import '../widgets/amount_dialog.dart';
 import '../widgets/cart_line_dialog.dart';
+import '../widgets/product_edit_dialog.dart';
 import '../widgets/operation_review.dart';
 import '../widgets/missing_barcode_dialog.dart';
 import '../services/pos_service.dart';
@@ -1355,7 +1356,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     if (_refuseWhileViewing()) return;
     if (_holdPromptOpen) return;
     if (_returnMode) {
-      _showMessage('احفظ المرتجع أو ألغِ وضع المرتجع قبل التعليق.', isError: true);
+      _showMessage(
+        'احفظ المرتجع أو ألغِ وضع المرتجع قبل التعليق.',
+        isError: true,
+      );
       return;
     }
     if (_editingInvoiceId != null) {
@@ -2633,7 +2637,15 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     if (_refuseWhileViewing()) return;
     if (_isCheckingOut || _isRepricing || index >= _cart.length) return;
     final line = _cart[index];
-    final result = await showCartLineDialog(context, line);
+    final productId = SaleData.id(line['product_id']);
+    final result = await showCartLineDialog(
+      context,
+      line,
+      canEditProduct: productId != null && _editingInvoiceId == null,
+    );
+    if (result?.editProduct == true && productId != null && mounted) {
+      return _editProduct(productId);
+    }
     _restoreBarcodeFocus();
     if (result == null || !mounted || !_cart.contains(line)) return;
     setState(() {
@@ -2647,6 +2659,25 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         line['discount'] = 0.0;
       }
     });
+  }
+
+  /// The web «تعديل المنتج» window. The product's prices change for coming sales;
+  /// lines already in this invoice keep the price they were added with.
+  Future<void> _editProduct(int productId) async {
+    if (ApiClient.offline.value) {
+      _showMessage('تعديل المنتج يتطلب الاتصال بالخادم.', isError: true);
+      _restoreBarcodeFocus();
+      return;
+    }
+    final saved = await showProductEditDialog(
+      context,
+      productId: productId,
+      branchId: _branchId,
+    );
+    _restoreBarcodeFocus();
+    if (saved == null || !mounted) return;
+    _showMessage('تم تحديث بيانات المنتج: ${saved['name'] ?? ''}');
+    await _refreshInBackground();
   }
 
   void _setLineValue(int index, String field, double value) {
@@ -2763,8 +2794,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     CashReturnDecision? cashReturn;
     if (returning) {
       final names = {
-        for (final line in _cart)
-          SaleData.id(line['product_id']): line['name'],
+        for (final line in _cart) SaleData.id(line['product_id']): line['name'],
       };
       cashReturn = await showCashReturnDialog(
         context,
@@ -2893,7 +2923,11 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         };
         if (!mounted) return;
         _showMessage(
-          '${result['queued'] == true ? 'حُفظت محليًا بانتظار المزامنة' : returning ? 'تم حفظ المرتجع' : 'تم حفظ الفاتورة'}: ${order['invoice_number'] ?? order['id']}'
+          '${result['queued'] == true
+              ? 'حُفظت محليًا بانتظار المزامنة'
+              : returning
+              ? 'تم حفظ المرتجع'
+              : 'تم حفظ الفاتورة'}: ${order['invoice_number'] ?? order['id']}'
           '${result['local_save_failed'] == true ? '؛ تعذر حفظ النسخة المحلية' : ''}',
         );
         setState(() => _isCheckingOut = false);
@@ -3107,8 +3141,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                 barcodeFocus: _barcodeFocusNode,
                                 catalogFocus: _catalogFocusNode,
                                 selectedCategoryId: _selectedCategoryId,
-                                customerId:
-                                    _isRepricing && _hasCustomerRequest
+                                customerId: _isRepricing && _hasCustomerRequest
                                     ? _requestedCustomerId
                                     : _selectedCustomerId,
                                 subtotal: _subtotal,

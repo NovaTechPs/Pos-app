@@ -64,6 +64,7 @@ void main() {
     Map<String, dynamic>? Function(http.Request)? savedInvoice,
     List<Map<String, dynamic>> extraCustomers = const [],
     Future<void> Function(http.Request)? beforeProducts,
+    void Function(Map<String, dynamic>)? onProductUpdate,
   }) {
     ApiClient.client = MockClient((request) async {
       onRequest?.call(request);
@@ -135,6 +136,43 @@ void main() {
               ],
             },
           ],
+        });
+      }
+      if (request.url.path.endsWith('/pos/products/1/edit')) {
+        return response({
+          'product': {
+            'id': 1,
+            'name': 'قهوة',
+            'cost_price': '2.00',
+            'show_in_website': true,
+            'barcodes': ['00123'],
+          },
+          'branch_id': 1,
+          'branches': [
+            {
+              'id': 1,
+              'name': 'الرئيسي',
+              'current': true,
+              'editable': true,
+              'retail_price': '10.00',
+              'wholesale_price': '0.00',
+              'min_wholesale_quantity': 1,
+            },
+          ],
+          'stock_quantity': 3,
+          'alert_quantity': 5,
+          'can_adjust_stock': true,
+          'offers': [],
+          'categories': [],
+          'web_categories': [],
+        });
+      }
+      if (request.url.path.endsWith('/pos/products/1') &&
+          request.method == 'PUT') {
+        final body = Map<String, dynamic>.from(jsonDecode(request.body));
+        onProductUpdate?.call(body);
+        return response({
+          'product': {'id': 1, 'name': body['name']},
         });
       }
       if (request.url.path.endsWith('/pos/orders') && onSale != null) {
@@ -2145,6 +2183,52 @@ void main() {
       expect(held?['customer_id'], 5);
       expect(held?['subtotal'], 12);
       expect((held?['items'] as List).single['price'], 12);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'the cart line window opens the product edit window, saves it and refreshes the catalog',
+    (tester) async {
+      Map<String, dynamic>? updated;
+      var catalogReads = 0;
+      mockServer(
+        onProductUpdate: (body) => updated = body,
+        onRequest: (request) {
+          if (request.url.path.endsWith('/pos/products') &&
+              request.method == 'GET') {
+            catalogReads++;
+          }
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      tester.widget<PosWorkspace>(find.byType(PosWorkspace)).onEditLine!(0);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pos-line-edit-product')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('product-edit-dialog')), findsOneWidget);
+
+      final readsBefore = catalogReads;
+      await tester.enterText(
+        find.byKey(const Key('product-edit-name')),
+        'قهوة عربية',
+      );
+      await tester.tap(find.byKey(const Key('product-edit-save')));
+      await tester.pumpAndSettle();
+
+      expect(updated?['name'], 'قهوة عربية');
+      expect(updated?['branch_id'], 1);
+      expect(find.byKey(const Key('product-edit-dialog')), findsNothing);
+      expect(find.text('تم تحديث بيانات المنتج: قهوة عربية'), findsOneWidget);
+      expect(catalogReads, greaterThan(readsBefore));
       expect(tester.takeException(), isNull);
     },
   );

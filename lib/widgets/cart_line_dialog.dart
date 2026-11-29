@@ -3,14 +3,25 @@ import 'package:flutter/material.dart';
 import '../models/sale_data.dart';
 
 class CartLineEntry {
-  const CartLineEntry(this.quantity, this.price);
+  const CartLineEntry(this.quantity, this.price) : editProduct = false;
+
+  /// The cashier asked for the full «تعديل المنتج» window instead.
+  const CartLineEntry.editProduct()
+    : quantity = 0,
+      price = 0,
+      editProduct = true;
+
   final double quantity, price;
+  final bool editProduct;
 }
 
+/// Edits this invoice line only. With [canEditProduct], a «تعديل المنتج» button
+/// closes it and asks for the product's own edit window.
 Future<CartLineEntry?> showCartLineDialog(
   BuildContext context,
-  Map<String, dynamic> line,
-) async {
+  Map<String, dynamic> line, {
+  bool canEditProduct = false,
+}) async {
   final quantity = TextEditingController(text: '${line['quantity']}');
   final price = TextEditingController(
     text:
@@ -66,6 +77,14 @@ Future<CartLineEntry?> showCartLineDialog(
           ),
         ),
         actions: [
+          if (canEditProduct)
+            TextButton.icon(
+              key: const Key('pos-line-edit-product'),
+              onPressed: () =>
+                  Navigator.pop(context, const CartLineEntry.editProduct()),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('تعديل المنتج'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('إلغاء'),
