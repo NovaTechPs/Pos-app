@@ -113,15 +113,8 @@ class PosService {
     final token = ApiClient.token;
     final store = ApiClient.offlineStore;
     if (store == null || token == null) return;
+    // Every customer is priced at the selling branch, so one snapshot serves them all.
     final representatives = <int, int?>{branchId: null};
-    for (final customer in customers) {
-      final pricingBranch =
-          int.tryParse('${customer['branch_id']}') ?? branchId;
-      representatives.putIfAbsent(
-        pricingBranch,
-        () => int.tryParse('${customer['id']}'),
-      );
-    }
     for (final entry in representatives.entries) {
       if (ApiClient.token != token || ApiClient.sessionExpired.value) return;
       try {

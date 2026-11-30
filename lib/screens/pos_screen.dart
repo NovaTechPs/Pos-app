@@ -231,14 +231,8 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   int get _branchId =>
       int.tryParse(widget.user['branch_id']?.toString() ?? '') ?? 0;
 
-  int _customerPricingBranch(int? customerId) {
-    for (final customer in _customers) {
-      if (SaleData.id(customer['id']) == customerId) {
-        return SaleData.id(customer['branch_id']) ?? _branchId;
-      }
-    }
-    return _branchId;
-  }
+  /// Prices always come from the cashier's branch, whatever branch the customer belongs to.
+  int _customerPricingBranch(int? customerId) => _branchId;
 
   void _showMessage(String message, {bool isError = false}) {
     ScaffoldMessenger.of(context).showSnackBar(

@@ -218,13 +218,10 @@ void main() {
     expect(await ApiClient.offlineStore!.localHeld(1), isEmpty);
   });
 
-  test('offline customers use their prepared pricing branch without borrowing another branch price', () async {
+  test('offline customers of any branch get the selling branch price', () async {
     var downloads = 0;
     ApiClient.client = MockClient((request) async {
       downloads++;
-      final customerBranch = request.url.queryParameters['customer_id'] == '6'
-          ? 2
-          : 1;
       return response({
         'categories': [
           {
@@ -233,8 +230,8 @@ void main() {
               {
                 'id': 2,
                 'name': 'قهوة',
-                'pricing_branch_id': customerBranch,
-                'retail_price': customerBranch == 1 ? 10 : 12,
+                'pricing_branch_id': 1,
+                'retail_price': 10,
               },
             ],
           },
@@ -248,7 +245,7 @@ void main() {
       {'id': 6, 'branch_id': 2},
       {'id': 7, 'branch_id': 2},
     ]);
-    expect(downloads, 2);
+    expect(downloads, 1);
     ApiClient.offline.value = true;
     ApiClient.client = MockClient(
       (_) async => throw http.ClientException('offline'),
@@ -263,11 +260,11 @@ void main() {
     final second = await service.fetchCategories(
       1,
       customerId: 7,
-      pricingBranchId: 2,
+      pricingBranchId: 1,
       preferCache: true,
     );
     expect(first.first['products'][0]['retail_price'], 10);
-    expect(second.first['products'][0]['retail_price'], 12);
+    expect(second.first['products'][0]['retail_price'], 10);
     expect(service.supportsGiftLines, true);
     expect(service.lastFetchOffline, true);
     expect(
