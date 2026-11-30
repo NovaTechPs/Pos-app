@@ -545,12 +545,20 @@ void main() {
       final price = find.byKey(const Key('pos-price-filter'));
       await tester.enterText(price, '987654');
       await tester.pumpAndSettle();
-      expect(find.text('لا توجد منتجات مطابقة'), findsOneWidget);
+      expect(find.text('لم نجد صنفاً مطابقاً'), findsOneWidget);
+      // Web: «مسح السعر» appears with a price and clears it.
+      await tester.tap(find.text('مسح السعر'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(price).controller!.text, isEmpty);
+      expect(find.text('مسح السعر'), findsNothing);
       final firstPrice = workspace().priceFor(workspace().products.first)!;
       await tester.enterText(price, firstPrice.toStringAsFixed(2));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('pos-product-0')), findsOneWidget);
-      await tester.enterText(price, '');
+      // Web: Esc in the price field clears it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(price).controller!.text, isEmpty);
       await tester.tap(find.text('الكل'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('pos-product-0')), findsOneWidget);

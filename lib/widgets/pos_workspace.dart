@@ -308,7 +308,8 @@ class _PosWorkspaceState extends State<PosWorkspace> {
 
   void _onPriceFilter(String value) {
     final price = value.trim().isEmpty ? null : SaleData.number(value);
-    if (price != _priceQuery) setState(() => _priceQuery = price);
+    // Rebuild on every edit: «مسح السعر» shows whenever the field has text.
+    setState(() => _priceQuery = price);
   }
 
   /// Web: Enter in the search adds an exact barcode/number match or the only
@@ -868,7 +869,9 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                         ? Icons.assignment_return
                         : Icons.payments_outlined,
                   ),
-                  label: Text(widget.returnMode ? 'حفظ المرتجع' : 'إتمام البيع'),
+                  label: Text(
+                    widget.returnMode ? 'حفظ المرتجع' : 'إتمام البيع',
+                  ),
                   style: widget.returnMode
                       ? FilledButton.styleFrom(
                           backgroundColor: Colors.red.shade700,
@@ -1053,7 +1056,10 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.assignment_return, color: Colors.red.shade700),
+                        Icon(
+                          Icons.assignment_return,
+                          color: Colors.red.shade700,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(

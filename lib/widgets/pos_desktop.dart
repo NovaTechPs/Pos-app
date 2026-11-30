@@ -1087,8 +1087,28 @@ extension _ReferenceDesktop on _PosWorkspaceState {
     ),
   );
 
+  /// Web: Esc clears the price, Enter runs the product search.
+  KeyEventResult _priceFilterKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape && _priceFilter.text.isNotEmpty) {
+      _clearPriceFilter();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      _submitCatalogSearch();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _clearPriceFilter() {
+    _priceFilter.clear();
+    _onPriceFilter('');
+  }
+
   Widget _referenceCatalog() {
-    final hint = _Web.text(9, weight: FontWeight.w600, color: _Web.slate500);
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -1107,119 +1127,110 @@ extension _ReferenceDesktop on _PosWorkspaceState {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'الأصناف',
-                          style: _Web.text(14, weight: FontWeight.w900),
-                        ),
-                        Text(
-                          '${widget.products.length} صنف',
-                          style: _Web.text(9, color: _Web.slate400),
-                        ),
-                      ],
-                    ),
-                    const Spacer(),
-                    _webButton(
-                      'تحديث',
-                      onTap: widget.actions['تحديث الأصناف'],
-                      icon: '↻',
-                      height: 29,
-                      fontSize: 10,
-                      background: Colors.white,
-                      foreground: _Web.slate600,
-                      border: _line,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Focus(
-                  // Web: ↓ first result · Enter add/submit · Esc clear.
-                  onKeyEvent: (_, event) {
-                    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                    final key = event.logicalKey;
-                    if (key == LogicalKeyboardKey.arrowDown) {
-                      if (_deskProducts.isNotEmpty) {
-                        _productsKeyboard.currentState?.selectFirst();
-                      }
-                      return KeyEventResult.handled;
-                    }
-                    if (key == LogicalKeyboardKey.enter ||
-                        key == LogicalKeyboardKey.numpadEnter) {
-                      _submitCatalogSearch();
-                      return KeyEventResult.handled;
-                    }
-                    if (key == LogicalKeyboardKey.escape &&
-                        _catalogSearch.text.isNotEmpty) {
-                      _clearCatalogSearch();
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  },
-                  child: SizedBox(
-                    height: 36,
-                    child: TextField(
-                      key: const Key('pos-catalog-search'),
-                      controller: _catalogSearch,
-                      focusNode: widget.catalogFocus,
-                      onChanged: _onCatalogSearch,
-                      style: _Web.text(14),
-                      decoration: _Web.field(
-                        hint: 'اسم الصنف، أي كلمات منه، رقمه أو باركوده…',
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'سعر البيع — اختياري',
-                  style: _Web.text(10, color: _Web.slate600),
-                ),
-                const SizedBox(height: 4),
-                SizedBox(
-                  height: 36,
-                  child: TextField(
-                    key: const Key('pos-price-filter'),
-                    controller: _priceFilter,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onChanged: _onPriceFilter,
-                    style: _Web.text(14),
-                    decoration: _Web.field(hint: '75.00'),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'يطابق سعر البيع في الفرع الحالي، ويمكن دمجه مع بحث الصنف.',
-                  style: _Web.text(
-                    9,
-                    weight: FontWeight.w400,
-                    color: _Web.slate500,
-                  ),
-                ),
-                const SizedBox(height: 14),
+                // Web: the search and the ↻ refresh share one row.
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        'الكلمات بأي ترتيب · يدعم اختلافات الألف والياء والتشكيل',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: hint,
+                      child: Focus(
+                        // Web: ↓ first result · Enter add/submit · Esc clear.
+                        onKeyEvent: (_, event) {
+                          if (event is! KeyDownEvent) {
+                            return KeyEventResult.ignored;
+                          }
+                          final key = event.logicalKey;
+                          if (key == LogicalKeyboardKey.arrowDown) {
+                            if (_deskProducts.isNotEmpty) {
+                              _productsKeyboard.currentState?.selectFirst();
+                            }
+                            return KeyEventResult.handled;
+                          }
+                          if (key == LogicalKeyboardKey.enter ||
+                              key == LogicalKeyboardKey.numpadEnter) {
+                            _submitCatalogSearch();
+                            return KeyEventResult.handled;
+                          }
+                          if (key == LogicalKeyboardKey.escape &&
+                              _catalogSearch.text.isNotEmpty) {
+                            _clearCatalogSearch();
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: SizedBox(
+                          height: 34,
+                          child: Semantics(
+                            // Web keeps the search tips for screen readers only.
+                            hint: 'الكلمات بأي ترتيب · يدعم اختلافات الألف والياء والتشكيل · F2 بحث · ↓ اختيار · Enter إضافة · Esc مسح',
+                            child: TextField(
+                              key: const Key('pos-catalog-search'),
+                              controller: _catalogSearch,
+                              focusNode: widget.catalogFocus,
+                              onChanged: _onCatalogSearch,
+                              style: _Web.text(12),
+                              decoration: _Web.field(
+                                hint:
+                                    'اسم الصنف، أي كلمات منه، رقمه أو باركوده…',
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                    Flexible(
-                      child: Text(
-                        'F2 بحث · ↓ اختيار · Enter إضافة · Esc مسح',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: hint,
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: 'تحديث قائمة الأصناف',
+                      child: _webButton(
+                        '↻',
+                        onTap: widget.actions['تحديث الأصناف'],
+                        height: 34,
+                        fontSize: 14,
+                        background: Colors.white,
+                        foreground: _Web.slate600,
+                        border: _line,
                       ),
                     ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 34,
+                        child: Focus(
+                          onKeyEvent: _priceFilterKey,
+                          child: Semantics(
+                            hint: 'يطابق سعر البيع في الفرع الحالي، ويمكن دمجه مع بحث الصنف.',
+                            child: TextField(
+                              key: const Key('pos-price-filter'),
+                              controller: _priceFilter,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              textDirection: TextDirection.ltr,
+                              onChanged: _onPriceFilter,
+                              style: _Web.text(12),
+                              decoration: _Web.field(
+                                hint: 'سعر البيع — اختياري',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_priceFilter.text.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      _webButton(
+                        'مسح السعر',
+                        onTap: _clearPriceFilter,
+                        height: 34,
+                        fontSize: 11,
+                        background: Colors.white,
+                        foreground: _Web.slate600,
+                        border: _line,
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -1326,7 +1337,12 @@ extension _ReferenceDesktop on _PosWorkspaceState {
               child: products.isEmpty
                   ? Center(
                       child: Text(
-                        _offersOnly ? 'لا توجد عروض' : 'لا توجد منتجات مطابقة',
+                        _offersOnly
+                            ? 'لا توجد عروض'
+                            : _catalogSearch.text.trim().isNotEmpty ||
+                                  _priceFilter.text.trim().isNotEmpty
+                            ? 'لم نجد صنفاً مطابقاً'
+                            : 'لا توجد أصناف',
                         style: _Web.text(12, color: _Web.slate500),
                       ),
                     )
