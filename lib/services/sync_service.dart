@@ -124,34 +124,24 @@ class SyncService {
           }
           contactedServer = true;
         }
-        final shiftId = record['offline_shift_id'];
-        if (shiftId == null && record['requires_shift'] != false) {
+        if (record['offline_shift_id'] == null &&
+            record['requires_shift'] != false) {
           throw StateError('عملية محلية بلا وردية معتمدة؛ تحتاج مراجعة.');
-        }
-        if (shiftId != null) {
-          final shift = await ApiClient.get(
-            Uri.parse(
-              '${ApiConfig.baseUrl}/shifts/active?branch_id=${record['payload']['branch_id']}',
-            ),
-          );
-          if (shift.statusCode != 200) {
-            throw StateError('تعذر التحقق من الوردية قبل المزامنة.');
-          }
-          contactedServer = true;
-          if ('${jsonDecode(shift.body)['active_shift']?['id']}' !=
-              '$shiftId') {
-            throw StateError(
-              'الوردية الأصلية مغلقة أو تغيرت؛ راجع الفواتير المحلية قبل المزامنة.',
-            );
-          }
         }
         if (ApiClient.token != token || ApiClient.sessionExpired.value) break;
         record = {...record, 'status': 'sending'};
         await store.saveOperation(record);
+        // The sale already happened: the server keeps this time and the
+        // original shift, even if that shift closed before the sync.
         final response = await ApiClient.post(
           Uri.parse('${ApiConfig.baseUrl}/${record['endpoint']}'),
-          body: record['payload'],
+          body: {
+            ...Map<String, dynamic>.from(record['payload']),
+            'offline_sold_at':
+                record['payload']['offline_sold_at'] ?? record['created_at'],
+          },
         );
+        contactedServer = true;
         dynamic data;
         try {
           data = jsonDecode(response.body);
@@ -218,6 +208,19 @@ class SyncService {
 
   static Future<List<Map<String, dynamic>>> pendingRecords() async =>
       await ApiClient.offlineStore?.pendingOperations() ?? [];
+
+  /// Puts an invoice the server refused back in the queue, keeping its
+  /// operation ID: the server records only successful saves, so it is sent
+  /// once more and can never be saved twice.
+  static Future<void> retryRejected(String uuid) async {
+    final store = ApiClient.offlineStore;
+    final record = await store?.operation(uuid);
+    if (store == null || record == null || record['status'] != 'rejected') {
+      return;
+    }
+    await store.saveOperation({...record, 'status': 'queued', 'message': null});
+    revision.value++;
+  }
 
   /// Used only after an explicit cashier check against the server ledger.
   static Future<void> resolveAfterVerification(

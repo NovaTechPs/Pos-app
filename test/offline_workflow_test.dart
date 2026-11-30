@@ -218,65 +218,68 @@ void main() {
     expect(await ApiClient.offlineStore!.localHeld(1), isEmpty);
   });
 
-  test('offline customers of any branch get the selling branch price', () async {
-    var downloads = 0;
-    ApiClient.client = MockClient((request) async {
-      downloads++;
-      return response({
-        'categories': [
-          {
-            'id': 1,
-            'products': [
-              {
-                'id': 2,
-                'name': 'قهوة',
-                'pricing_branch_id': 1,
-                'retail_price': 10,
-              },
-            ],
-          },
-        ],
-        'offline_contract_version': 1,
-        'pos_line_contract_version': 2,
+  test(
+    'offline customers of any branch get the selling branch price',
+    () async {
+      var downloads = 0;
+      ApiClient.client = MockClient((request) async {
+        downloads++;
+        return response({
+          'categories': [
+            {
+              'id': 1,
+              'products': [
+                {
+                  'id': 2,
+                  'name': 'قهوة',
+                  'pricing_branch_id': 1,
+                  'retail_price': 10,
+                },
+              ],
+            },
+          ],
+          'offline_contract_version': 1,
+          'pos_line_contract_version': 2,
+        });
       });
-    });
-    await PosService().prepareOfflineCustomerPricing(1, [
-      {'id': 5, 'branch_id': 1},
-      {'id': 6, 'branch_id': 2},
-      {'id': 7, 'branch_id': 2},
-    ]);
-    expect(downloads, 1);
-    ApiClient.offline.value = true;
-    ApiClient.client = MockClient(
-      (_) async => throw http.ClientException('offline'),
-    );
-    final service = PosService();
-    final first = await service.fetchCategories(
-      1,
-      customerId: 5,
-      pricingBranchId: 1,
-      preferCache: true,
-    );
-    final second = await service.fetchCategories(
-      1,
-      customerId: 7,
-      pricingBranchId: 1,
-      preferCache: true,
-    );
-    expect(first.first['products'][0]['retail_price'], 10);
-    expect(second.first['products'][0]['retail_price'], 10);
-    expect(service.supportsGiftLines, true);
-    expect(service.lastFetchOffline, true);
-    expect(
-      () => service.fetchCategories(
+      await PosService().prepareOfflineCustomerPricing(1, [
+        {'id': 5, 'branch_id': 1},
+        {'id': 6, 'branch_id': 2},
+        {'id': 7, 'branch_id': 2},
+      ]);
+      expect(downloads, 1);
+      ApiClient.offline.value = true;
+      ApiClient.client = MockClient(
+        (_) async => throw http.ClientException('offline'),
+      );
+      final service = PosService();
+      final first = await service.fetchCategories(
         1,
-        customerId: 9,
-        pricingBranchId: 3,
+        customerId: 5,
+        pricingBranchId: 1,
         preferCache: true,
-      ),
-      throwsA(isA<http.ClientException>()),
-    );
-  });
+      );
+      final second = await service.fetchCategories(
+        1,
+        customerId: 7,
+        pricingBranchId: 1,
+        preferCache: true,
+      );
+      expect(first.first['products'][0]['retail_price'], 10);
+      expect(second.first['products'][0]['retail_price'], 10);
+      expect(service.supportsGiftLines, true);
+      expect(service.lastFetchOffline, true);
+      expect(
+        () => service.fetchCategories(
+          1,
+          customerId: 9,
+          pricingBranchId: 3,
+          preferCache: true,
+        ),
+        throwsA(isA<http.ClientException>()),
+      );
+    },
+  );
 
   test('cached catalog survives restart and transport failure', () async {
     final savedToken = ApiClient.token;
@@ -562,19 +565,29 @@ void main() {
       expect(ApiClient.offline.value, false);
     },
   );
-  test('automatic sync exposes a blocking reason and succeeds on a later automatic attempt', () async {
+  test('a refused invoice shows the reason and is saved once the cashier resends it', () async {
     ApiClient.offline.value = true;
     await sell(service());
-    online(shift: 8);
+    final record = (await SyncService.records()).single;
+    final uuid = record['payload']['operation_uuid'];
+    online(sale: (_) async => response({'message': 'stock changed'}, 422));
     await SyncService.synchronizeAutomatically();
-    expect(SyncService.currentError, contains('الوردية الأصلية'));
-    expect((await SyncService.records()).single['status'], 'queued');
+    expect(SyncService.currentError, 'stock changed');
+    expect((await SyncService.records()).single['status'], 'rejected');
+
+    final sent = <Map<String, dynamic>>[];
     online(
-      sale: (_) async => response({
-        'order': {'id': 91},
-      }, 201),
+      sale: (request) async {
+        sent.add(Map<String, dynamic>.from(jsonDecode(request.body)));
+        return response({
+          'order': {'id': 91},
+        }, 201);
+      },
     );
+    await SyncService.retryRejected(uuid);
     await SyncService.synchronizeAutomatically();
+    expect(sent.single['operation_uuid'], uuid);
+    expect(sent.single['offline_sold_at'], record['created_at']);
     expect(SyncService.currentError, isNull);
     expect((await SyncService.records()).single['status'], 'confirmed');
   });
@@ -641,20 +654,24 @@ void main() {
     expect(record['order']['id'], 93);
   });
 
-  test('changed shift prevents any financial write', () async {
+  test('a sale is still synced after its shift changed, with its shift and sale time', () async {
     ApiClient.offline.value = true;
     await sell(service());
-    var writes = 0;
+    final record = (await SyncService.records()).single;
+    final sent = <Map<String, dynamic>>[];
     online(
       shift: 8,
-      sale: (_) async {
-        writes++;
-        return response({});
+      sale: (request) async {
+        sent.add(Map<String, dynamic>.from(jsonDecode(request.body)));
+        return response({
+          'order': {'id': 77},
+        }, 201);
       },
     );
-    await expectLater(SyncService.synchronize(), throwsStateError);
-    expect(writes, 0);
-    expect((await SyncService.records()).single['status'], 'queued');
+    await SyncService.synchronize();
+    expect(sent.single['offline_shift_id'], 7);
+    expect(sent.single['offline_sold_at'], record['created_at']);
+    expect((await SyncService.records()).single['status'], 'confirmed');
   });
   test('lost sync reply survives restart and is confirmed from the server without resubmitting', () async {
     ApiClient.offline.value = true;

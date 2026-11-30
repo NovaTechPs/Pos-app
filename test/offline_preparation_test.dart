@@ -176,4 +176,61 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a refused invoice can be resent from the sync screen', (
+    tester,
+  ) async {
+    const uuid = '6f1c2d3e-4a5b-4c6d-8e7f-001122334455';
+    await ApiClient.offlineStore!.saveOperation({
+      'status': 'rejected',
+      'message': 'الكمية المتوفرة من قهوة هي 0.',
+      'created_at': '2026-11-15T08:30:00.000Z',
+      'endpoint': 'pos/orders',
+      'offline_shift_id': 7,
+      'result_key': 'order',
+      'requires_shift': true,
+      'cashier_name': 'كاشير',
+      'items': [],
+      'order': {'id': 'local:$uuid', 'invoice_number': 'L-1'},
+      'payload': {
+        'operation_uuid': uuid,
+        'branch_id': 1,
+        'offline_shift_id': 7,
+        'total_amount': 20,
+        'items': [
+          {'product_id': 2, 'quantity': 2, 'price': 10},
+        ],
+      },
+    });
+    final sent = <Map<String, dynamic>>[];
+    ApiClient.client = MockClient((request) async {
+      if (request.method == 'POST') {
+        sent.add(Map<String, dynamic>.from(jsonDecode(request.body)));
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'order': {'id': 501, 'invoice_number': 'A2-501'},
+            }),
+          ),
+          201,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return response({'theme': 'blue'});
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: SyncScreen()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('غير معتمدة على الخادم'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('sync-retry-$uuid')));
+    await tester.pumpAndSettle();
+
+    expect(sent.single['operation_uuid'], uuid);
+    expect(sent.single['offline_sold_at'], '2026-11-15T08:30:00.000Z');
+    expect(
+      (await ApiClient.offlineStore!.operation(uuid))!['status'],
+      'confirmed',
+    );
+    expect(find.byKey(const Key('sync-retry-$uuid')), findsNothing);
+  });
 }

@@ -84,6 +84,14 @@ class _SyncScreenState extends State<SyncScreen> {
     await _load();
   }
 
+  /// Sends an invoice the server refused once more, e.g. after the server was
+  /// updated to accept sales whose shift closed or whose stock ran out.
+  Future<void> _retry(Map<String, dynamic> record) async {
+    if (SyncService.busy.value) return;
+    await SyncService.retryRejected('${record['payload']['operation_uuid']}');
+    await _sync();
+  }
+
   Future<void> _prepareOffline() async {
     if (_preparing || SyncService.busy.value) return;
     setState(() {
@@ -338,6 +346,15 @@ class _SyncScreenState extends State<SyncScreen> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (record['status'] == 'rejected')
+                              IconButton(
+                                key: Key(
+                                  'sync-retry-${record['payload']['operation_uuid']}',
+                                ),
+                                onPressed: () => _retry(record),
+                                icon: const Icon(Icons.replay),
+                                tooltip: 'إعادة الإرسال',
+                              ),
                             if (const {
                               'sending',
                               'uncertain',
