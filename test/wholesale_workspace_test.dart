@@ -45,6 +45,7 @@ void main() {
     'cost_price': 3,
     'stock_quantity': 20,
     'min_wholesale_quantity': 1,
+    'barcode': '7290001',
   };
   Map<String, dynamic>? submitted;
   String? submittedPath;
@@ -316,6 +317,21 @@ void main() {
     expect(find.text('عميل تجريبي'), findsNothing);
     await tester.tap(find.text('مورد تجريبي'));
     await tester.pumpAndSettle();
+    // ✕ undoes a customer picked by mistake and returns the sale to cash.
+    expect(find.byKey(const Key('customer-picker-clear')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('customer-picker-clear')));
+    await tester.pumpAndSettle();
+    expect(find.text('عميل نقدي / عابر'), findsOneWidget);
+    expect(find.byKey(const Key('customer-picker-clear')), findsNothing);
+    await tester.tap(find.text('عميل نقدي / عابر'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'بحث بالاسم أو الرمز أو الهاتف'),
+      'S00000001',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('مورد تجريبي'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('صنف تجريبي').first);
     await tester.tap(find.text('صنف تجريبي').first);
     await tester.pumpAndSettle();
@@ -334,6 +350,10 @@ void main() {
     expect(submittedPath, endsWith('/pos/orders'));
     expect(submitted?['total_amount'], 10);
     expect(submitted?['paid_amount'], 0);
+    // The new empty invoice keeps the same customer.
+    expect(find.text('0 أصناف'), findsOneWidget);
+    expect(find.text('مورد تجريبي'), findsOneWidget);
+    expect(find.text('عميل نقدي / عابر'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
@@ -393,6 +413,54 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  testWidgets('a phone barcode scan opens the add window with quantity first', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(home: WholesaleScreen(user: user)),
+    );
+    await tester.pumpAndSettle();
+    final search = find.widgetWithText(
+      TextField,
+      'ابحث عن صنف أو امسح الباركود',
+    );
+    await tester.enterText(search, '7290001');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('إضافة إلى الفاتورة'), findsOneWidget);
+    final quantity = find.byKey(const Key('add-product-quantity'));
+    final price = find.byKey(const Key('add-product-price'));
+    // Quantity sits above the price and has the focus.
+    expect(
+      tester.getTopLeft(quantity).dy,
+      lessThan(tester.getTopLeft(price).dy),
+    );
+    final quantityField = tester.widget<EditableText>(
+      find.descendant(of: quantity, matching: find.byType(EditableText)),
+    );
+    expect(quantityField.focusNode.hasFocus, isTrue);
+    await tester.enterText(quantity, '3');
+    await tester.ensureVisible(find.text('حفظ'));
+    await tester.tap(find.text('حفظ'));
+    await tester.pumpAndSettle();
+    expect(find.text('إضافة إلى الفاتورة'), findsNothing);
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    await tester.ensureVisible(find.widgetWithText(TextField, 'الدفعة'));
+    await tester.enterText(find.widgetWithText(TextField, 'الدفعة'), '30');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('حفظ الفاتورة'));
+    await tester.tap(find.text('حفظ الفاتورة'));
+    await tester.pumpAndSettle();
+    expect(submitted?['items'][0]['quantity'], 3);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets(
     'customer payment preselects customer and preserves the wholesale cart',
@@ -579,49 +647,48 @@ void main() {
     await tester.pumpAndSettle();
   });
   for (final skipped in [false, true]) {
-    testWidgets(
-      'the invoice payment is saved as its linked receipt '
-      '(server ${skipped ? 'skips' : 'creates'} the receipt)',
-      (tester) async {
-        serverSkipsReceipt = skipped;
-        await tester.pumpWidget(
-          const MaterialApp(
-            home: WholesaleScreen(user: user, salesInvoice: true),
-          ),
-        );
+    testWidgets('the invoice payment is saved as its linked receipt '
+        '(server ${skipped ? 'skips' : 'creates'} the receipt)', (
+      tester,
+    ) async {
+      serverSkipsReceipt = skipped;
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: WholesaleScreen(user: user, salesInvoice: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('عميل نقدي / عابر'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('عميل تجريبي').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('صنف تجريبي').first);
+      await tester.tap(find.text('صنف تجريبي').first);
+      await tester.pumpAndSettle();
+      if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
+        await tester.ensureVisible(find.text('حفظ'));
+        await tester.tap(find.text('حفظ'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('عميل نقدي / عابر'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('عميل تجريبي').last);
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('صنف تجريبي').first);
-        await tester.tap(find.text('صنف تجريبي').first);
-        await tester.pumpAndSettle();
-        if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
-          await tester.ensureVisible(find.text('حفظ'));
-          await tester.tap(find.text('حفظ'));
-          await tester.pumpAndSettle();
-        }
-        final payment = find.widgetWithText(TextField, 'الدفعة');
-        await tester.ensureVisible(payment);
-        await tester.enterText(payment, '7');
-        await tester.ensureVisible(find.text('حفظ الفاتورة'));
-        await tester.tap(find.text('حفظ الفاتورة'));
-        await tester.pumpAndSettle();
-        if (skipped) {
-          expect(patches, [endsWith('/pos/invoices/8/receipt')]);
-          expect(submitted?['amount'], 7);
-          expect(submitted?['customer_id'], 1);
-        } else {
-          expect(patches, isEmpty);
-          expect(submitted?['paid_amount'], 7);
-        }
-        expect(find.text('اختلاف في الدفعة المسجلة'), findsNothing);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-        await tester.pumpAndSettle();
-      },
-    );
+      }
+      final payment = find.widgetWithText(TextField, 'الدفعة');
+      await tester.ensureVisible(payment);
+      await tester.enterText(payment, '7');
+      await tester.ensureVisible(find.text('حفظ الفاتورة'));
+      await tester.tap(find.text('حفظ الفاتورة'));
+      await tester.pumpAndSettle();
+      if (skipped) {
+        expect(patches, [endsWith('/pos/invoices/8/receipt')]);
+        expect(submitted?['amount'], 7);
+        expect(submitted?['customer_id'], 1);
+      } else {
+        expect(patches, isEmpty);
+        expect(submitted?['paid_amount'], 7);
+      }
+      expect(find.text('اختلاف في الدفعة المسجلة'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    });
   }
 
   testWidgets('sales invoices browse and edit through the sales API', (
@@ -725,6 +792,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(submitted?['items'][0]['price'], 12.5);
     expect(submitted?['items'][0]['quantity'], 2.5);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a price below cost shows a red notice once per line', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: WholesaleScreen(user: user)),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('صنف تجريبي').first);
+    await tester.tap(find.text('صنف تجريبي').first);
+    await tester.pumpAndSettle();
+    if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
+      await tester.ensureVisible(find.text('حفظ'));
+      await tester.tap(find.text('حفظ'));
+      await tester.pumpAndSettle();
+    }
+    const notice = ValueKey('wholesale-below-cost-notice');
+    const snack = ValueKey('wholesale-below-cost-snack');
+    expect(find.byKey(notice), findsNothing);
+    final price = find.byKey(const ValueKey('wholesale-price-1'));
+    await tester.ensureVisible(price);
+    // Cost is 3: selling at 2 warns.
+    await tester.enterText(price, '2');
+    await tester.pump();
+    expect(find.byKey(notice), findsOneWidget);
+    expect(find.byKey(snack), findsOneWidget);
+    expect(
+      find.textContaining('⚠ بيع أقل من التكلفة: صنف تجريبي'),
+      findsWidgets,
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.byKey(snack), findsNothing);
+    // Another price still under cost does not alarm again.
+    await tester.enterText(price, '2.5');
+    await tester.pump();
+    expect(find.byKey(snack), findsNothing);
+    expect(find.byKey(notice), findsOneWidget);
+    // Back above cost clears the notice.
+    await tester.enterText(price, '10');
+    await tester.pumpAndSettle();
+    expect(find.byKey(notice), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();

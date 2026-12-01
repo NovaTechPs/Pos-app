@@ -23,8 +23,31 @@ class PosSounds {
   static void removed() =>
       _play(_removed ??= _tone(const [(660, 60), (440, 80)]));
 
+  /// Long alarm when a line is sold below its cost (the web «بيع أقل من التكلفة» alarm).
+  static void belowCost() {
+    if (!enabled) return;
+    if (Platform.isAndroid) {
+      // Android has no sound in Flutter itself; MainActivity plays a system alarm tone.
+      HapticFeedback.vibrate();
+      _android.invokeMethod<void>('alarm').catchError((_) {});
+      return;
+    }
+    _play(
+      _belowCost ??= _tone(const [
+        (988, 160),
+        (740, 160),
+        (988, 160),
+        (740, 160),
+        (988, 160),
+        (740, 260),
+      ]),
+    );
+  }
+
+  static const _android = MethodChannel('waslapos/sound');
+
   // Kept for the app's lifetime: PlaySound reads them asynchronously.
-  static Pointer<Uint8>? _added, _removed;
+  static Pointer<Uint8>? _added, _removed, _belowCost;
 
   static void _play(Pointer<Uint8>? wav) {
     if (!enabled) return;

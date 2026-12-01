@@ -15,7 +15,11 @@ class CustomerPicker extends StatelessWidget {
     this.onRefresh,
     this.appearance,
     this.webDialog = false,
+    this.clearable = false,
   });
+
+  /// Shows an ✕ next to a picked customer that returns the sale to [placeholder] (cash).
+  final bool clearable;
 
   /// Opens the web POS «اختيار الزبون» window instead of the plain search dialog.
   final bool webDialog;
@@ -430,6 +434,19 @@ class CustomerPicker extends StatelessWidget {
             Expanded(
               child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
+            if (clearable && value != null)
+              IconButton(
+                key: const Key('customer-picker-clear'),
+                tooltip: 'إزالة الزبون والرجوع إلى $placeholder',
+                onPressed: () => onChanged(null),
+                icon: const Icon(Icons.close, size: 20),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+              ),
             const Icon(Icons.arrow_drop_down),
           ],
         ),

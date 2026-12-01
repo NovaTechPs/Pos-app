@@ -1018,6 +1018,7 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                       label: 'الزبون / المورد والتسعير',
                       onRefresh: widget.onRefreshCustomers,
                       onChanged: widget.onCustomer,
+                      clearable: true,
                     ),
                 ],
               ),

@@ -12,6 +12,7 @@ import '../services/checkout_service.dart';
 import '../services/api_client.dart';
 import '../services/api_config.dart';
 import '../services/barcode_service.dart';
+import '../services/pos_sounds.dart';
 import '../services/printer_service.dart';
 import '../services/offline_store.dart';
 import '../services/operation_id.dart';
@@ -191,8 +192,49 @@ class _WholesaleScreenState extends State<WholesaleScreen>
     }
   }
 
+  bool _isBelowCost(Map row) =>
+      number(row['price']) < number(row['cost_price']);
+
+  List<Map<String, dynamic>> get _belowCostLines =>
+      _cart.where(_isBelowCost).toList();
+
+  /// Lines already announced as below cost, so each one alarms only once.
+  Set<int> _announcedBelowCost = {};
+
+  /// Marks the lines below cost as announced without an alarm (a loaded or cleared invoice).
+  void _quietBelowCost() => _announcedBelowCost = {
+    for (final row in _belowCostLines) SaleData.id(row['id']) ?? 0,
+  };
+
+  /// Web «⚠ بيع أقل من التكلفة»: a line newly priced under its cost sounds an alarm and shows a notice.
+  void _announceBelowCost() {
+    final lines = _belowCostLines;
+    final ids = {for (final row in lines) SaleData.id(row['id']) ?? 0};
+    final fresh = lines
+        .where((row) => !_announcedBelowCost.contains(SaleData.id(row['id'])))
+        .toList();
+    _announcedBelowCost = ids;
+    if (fresh.isEmpty || _readOnly || !mounted) return;
+    PosSounds.belowCost();
+    final row = fresh.first;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const ValueKey('wholesale-below-cost-snack'),
+          backgroundColor: Colors.red.shade700,
+          duration: const Duration(seconds: 5),
+          content: Text(
+            '⚠ بيع أقل من التكلفة: ${row['name']} — السعر ${money(row['price'])} والتكلفة ${money(row['cost_price'])}',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
+  }
+
   void _changed() {
     if (mounted) setState(() {});
+    _announceBelowCost();
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 400), _persist);
   }
@@ -276,6 +318,7 @@ class _WholesaleScreenState extends State<WholesaleScreen>
             _invoice = Map<String, dynamic>.from(draft['invoice']);
             _editing = true;
           }
+          _quietBelowCost();
         }
         _loading = false;
       });
@@ -323,7 +366,26 @@ class _WholesaleScreenState extends State<WholesaleScreen>
     final code = BarcodeService.normalize(value);
     if (code.isEmpty) return;
     final product = _catalogIndex.findBarcode(code);
-    if (product != null) _addProduct(product);
+    if (product == null) return;
+    if (MediaQuery.sizeOf(context).width >= 1050) {
+      _addProduct(product);
+      return;
+    }
+    // Phones: a scan opens «إضافة إلى الفاتورة» like a tap, with the quantity focused.
+    unawaited(_addScannedMobileProduct(product));
+  }
+
+  Future<void> _addScannedMobileProduct(Map<String, dynamic> product) async {
+    if (_locked || _addDialogOpen) return;
+    setState(() {
+      _searchController.clear();
+      _search = '';
+      _page = 0;
+    });
+    // A scan inside the «إضافة صنف» picker closes it first, as a tap does.
+    if (_pickerRefresh != null) Navigator.of(context).pop();
+    await _addMobileProduct(product);
+    if (mounted && _pickerRefresh == null) _searchFocus.requestFocus();
   }
 
   double _available(Map<String, dynamic> item) {
@@ -430,14 +492,17 @@ class _WholesaleScreenState extends State<WholesaleScreen>
         ),
       ) ??
       false;
-  void _reset() {
+
+  /// Starts an empty invoice. [keepCustomer] keeps the customer, as after a save.
+  void _reset({bool keepCustomer = false}) {
     setState(() {
       _draftToken = OperationId.create();
       _cart.clear();
       _invalidLines.clear();
+      _announcedBelowCost = {};
       _invoice = null;
       _editing = false;
-      _customerId = null;
+      if (!keepCustomer) _customerId = null;
       _previousId = null;
       _nextId = null;
       _discountController.text = '0';
@@ -522,6 +587,7 @@ class _WholesaleScreenState extends State<WholesaleScreen>
             'stock_quantity': product?['stock_quantity'] ?? 0,
           });
         }
+        _quietBelowCost();
       });
       // Viewing a historical invoice must not resurrect the discarded draft.
       _draftTimer?.cancel();
@@ -780,7 +846,8 @@ class _WholesaleScreenState extends State<WholesaleScreen>
         }
         final whatsapp = _whatsapp;
         _lastSaved = order;
-        _reset();
+        // The next invoice is usually for the same customer; ✕ returns it to cash.
+        _reset(keepCustomer: true);
         _message(
           result['queued'] == true
               ? 'حُفظت ${widget.salesInvoice ? 'فاتورة المبيعات' : 'فاتورة الجملة'} ${order['invoice_number']} على الجهاز دون إنترنت، وستُرسل تلقائيًا عند عودة الاتصال.'
@@ -1420,6 +1487,7 @@ class _WholesaleScreenState extends State<WholesaleScreen>
                       value: _customerId,
                       label: 'الزبون / المورد',
                       placeholder: 'عميل نقدي / عابر',
+                      clearable: true,
                       onChanged: (value) {
                         _customerId = value;
                         _changed();
@@ -1572,6 +1640,24 @@ class _WholesaleScreenState extends State<WholesaleScreen>
               ),
             ],
           ),
+          if (_belowCostLines.isNotEmpty)
+            Container(
+              key: const ValueKey('wholesale-below-cost-notice'),
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.red.shade700,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '⚠ بيع أقل من التكلفة: ${_belowCostLines.map((row) => row['name']).join('، ')}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
           const Divider(height: 1),
           // The page itself scrolls, so the list gets a bounded height
           // instead of Expanded (which fails layout inside a scroll view).

@@ -98,6 +98,18 @@ void main() {
       await tester.enterText(input, '12345');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
+      // On a phone the scan opens «إضافة إلى الفاتورة» for the full code only.
+      expect(find.text('إضافة إلى الفاتورة'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text('الصنف الكامل'),
+        ),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('حفظ'));
+      await tester.tap(find.text('حفظ'));
+      await tester.pumpAndSettle();
       expect(find.text('صنف البادئة'), findsOneWidget);
       expect(find.text('الصنف الكامل'), findsNWidgets(2));
       expect(find.text('1 أصناف'), findsOneWidget);
