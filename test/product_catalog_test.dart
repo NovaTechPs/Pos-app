@@ -21,6 +21,35 @@ void main() {
     expect(ids('ارز'), [1, 2]);
     expect(ids('ابريق'), [3]);
   });
+
+  test('search accepts hamza forms, «ال», Arabic-Indic digits and words in any order', () {
+    final catalog = ProductCatalog([
+      {
+        'products': [
+          {'id': 1, 'name': 'إبريق شاي زجاج', 'product_number': 'I00003568'},
+          {'id': 2, 'name': 'مسؤول ضوء', 'barcode': '7290123'},
+          {'id': 3, 'name': 'طاولة قهوة خشب'},
+          {'id': 4, 'name': 'كأس مائي'},
+        ],
+      },
+    ]);
+    List<Object?> ids(String query) =>
+        catalog.search(query, null).map((product) => product['id']).toList();
+
+    // Keywords in any order, with or without «ال».
+    expect(ids('زجاج ابريق'), [1]);
+    expect(ids('الابريق'), [1]);
+    expect(ids('والطاولة'), [3]);
+    expect(ids('خشب القهوه'), [3]);
+    // ة/ه, ؤ/و, ء and ئ/ي.
+    expect(ids('طاوله'), [3]);
+    expect(ids('مسوول'), [2]);
+    expect(ids('ضو'), [2]);
+    expect(ids('كاس مايي'), [4]);
+    // Arabic-Indic digits typed on phones find numbers and barcodes.
+    expect(ids('٣٥٦٨'), [1]);
+    expect(ids('۷۲۹۰۱۲۳'), [2]);
+  });
   test(
     'search lists the most stock first and keeps an exact barcode on top',
     () {

@@ -956,7 +956,12 @@ class _WholesaleScreenState extends State<WholesaleScreen>
   }
 
   Widget _catalog({bool inDialog = false}) {
-    final products = _catalogIndex.search(_search, null);
+    // Phones list products only for what was typed, not suggestions before it.
+    final waiting =
+        MediaQuery.sizeOf(context).width < 1050 && _search.trim().isEmpty;
+    final products = waiting
+        ? const <dynamic>[]
+        : _catalogIndex.search(_search, null);
     final pageSize = MediaQuery.sizeOf(context).width < 600 ? 6 : 12;
     final pages = (products.length / pageSize).ceil().clamp(1, 1000000);
     final page = _page.clamp(0, pages - 1);
@@ -986,9 +991,16 @@ class _WholesaleScreenState extends State<WholesaleScreen>
             ),
             const SizedBox(height: 12),
             if (visible.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('لا توجد أصناف مطابقة'),
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  waiting
+                      ? 'اكتب اسم الصنف أو أي كلمات منه، رقمه أو باركوده'
+                      : 'لا توجد أصناف مطابقة',
+                  key: const ValueKey('wholesale-search-hint'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFF64748B)),
+                ),
               ),
             if (MediaQuery.sizeOf(context).width < 1050)
               ...visible.map((raw) {
@@ -1069,24 +1081,25 @@ class _WholesaleScreenState extends State<WholesaleScreen>
                   },
                 ),
               ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  onPressed: page > 0
-                      ? () => setState(() => _page = page - 1)
-                      : null,
-                  icon: const Icon(Icons.chevron_right),
-                ),
-                Text('${page + 1} / $pages'),
-                IconButton(
-                  onPressed: page + 1 < pages
-                      ? () => setState(() => _page = page + 1)
-                      : null,
-                  icon: const Icon(Icons.chevron_left),
-                ),
-              ],
-            ),
+            if (!waiting)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    onPressed: page > 0
+                        ? () => setState(() => _page = page - 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                  Text('${page + 1} / $pages'),
+                  IconButton(
+                    onPressed: page + 1 < pages
+                        ? () => setState(() => _page = page + 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                ],
+              ),
           ],
         ),
       ),

@@ -110,8 +110,10 @@ void main() {
       await tester.ensureVisible(find.text('حفظ'));
       await tester.tap(find.text('حفظ'));
       await tester.pumpAndSettle();
-      expect(find.text('صنف البادئة'), findsOneWidget);
-      expect(find.text('الصنف الكامل'), findsNWidgets(2));
+      // Only the full code's product is in the invoice; with the search cleared,
+      // the phone list waits for the next search instead of suggesting products.
+      expect(find.text('صنف البادئة'), findsNothing);
+      expect(find.text('الصنف الكامل'), findsOneWidget);
       expect(find.text('1 أصناف'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

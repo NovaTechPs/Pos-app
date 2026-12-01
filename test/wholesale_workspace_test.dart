@@ -25,6 +25,20 @@ Future<void> openMenu(WidgetTester tester, String item) async {
   await tester.pumpAndSettle();
 }
 
+/// Phones list products only for what was typed, so search before tapping one.
+Future<void> tapProduct(WidgetTester tester) async {
+  const name = 'صنف تجريبي';
+  final search = find.widgetWithText(TextField, 'ابحث عن صنف أو امسح الباركود');
+  if (find.text(name).evaluate().isEmpty && search.evaluate().isNotEmpty) {
+    await tester.ensureVisible(search.first);
+    await tester.enterText(search.first, 'تجريبي');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+  }
+  await tester.ensureVisible(find.text(name).first);
+  await tester.tap(find.text(name).first);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const user = <String, dynamic>{
@@ -332,8 +346,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('مورد تجريبي'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('صنف تجريبي').first);
-    await tester.tap(find.text('صنف تجريبي').first);
+    await tapProduct(tester);
     await tester.pumpAndSettle();
     if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
       await tester.ensureVisible(find.text('حفظ'));
@@ -384,8 +397,7 @@ void main() {
       for (var index = 1; index < positions.length; index++) {
         expect(positions[index], greaterThan(positions[index - 1]));
       }
-      await tester.ensureVisible(find.text('صنف تجريبي').first);
-      await tester.tap(find.text('صنف تجريبي').first);
+      await tapProduct(tester);
       await tester.pumpAndSettle();
       if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
         await tester.ensureVisible(find.text('حفظ'));
@@ -469,9 +481,7 @@ void main() {
         const MaterialApp(home: WholesaleScreen(user: user)),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('صنف تجريبي').first);
-      await tester.ensureVisible(find.text('صنف تجريبي').first);
-      await tester.tap(find.text('صنف تجريبي').first);
+      await tapProduct(tester);
       await tester.pumpAndSettle();
       if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
         await tester.ensureVisible(find.text('حفظ'));
@@ -542,8 +552,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('عميل تجريبي').last);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('صنف تجريبي').first);
-    await tester.tap(find.text('صنف تجريبي').first);
+    await tapProduct(tester);
     await tester.pumpAndSettle();
     if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
       await tester.ensureVisible(find.text('حفظ'));
@@ -577,8 +586,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('عميل تجريبي').last);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('صنف تجريبي').first);
-      await tester.tap(find.text('صنف تجريبي').first);
+      await tapProduct(tester);
       await tester.pumpAndSettle();
       if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
         await tester.ensureVisible(find.text('حفظ'));
@@ -616,8 +624,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('عميل تجريبي').last);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('صنف تجريبي').first);
-    await tester.tap(find.text('صنف تجريبي').first);
+    await tapProduct(tester);
     await tester.pumpAndSettle();
     if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
       await tester.ensureVisible(find.text('حفظ'));
@@ -662,8 +669,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('عميل تجريبي').last);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('صنف تجريبي').first);
-      await tester.tap(find.text('صنف تجريبي').first);
+      await tapProduct(tester);
       await tester.pumpAndSettle();
       if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
         await tester.ensureVisible(find.text('حفظ'));
@@ -767,8 +773,7 @@ void main() {
       const MaterialApp(home: WholesaleScreen(user: user)),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('صنف تجريبي').first);
-    await tester.tap(find.text('صنف تجريبي').first);
+    await tapProduct(tester);
     await tester.pumpAndSettle();
     if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
       await tester.ensureVisible(find.text('حفظ'));
@@ -804,8 +809,7 @@ void main() {
       const MaterialApp(home: WholesaleScreen(user: user)),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('صنف تجريبي').first);
-    await tester.tap(find.text('صنف تجريبي').first);
+    await tapProduct(tester);
     await tester.pumpAndSettle();
     if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
       await tester.ensureVisible(find.text('حفظ'));
@@ -851,9 +855,7 @@ void main() {
         const MaterialApp(home: WholesaleScreen(user: user)),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('صنف تجريبي').first);
-      await tester.ensureVisible(find.text('صنف تجريبي').first);
-      await tester.tap(find.text('صنف تجريبي').first);
+      await tapProduct(tester);
       await tester.pumpAndSettle();
       if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
         await tester.ensureVisible(find.text('حفظ'));

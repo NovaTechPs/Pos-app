@@ -66,7 +66,7 @@ class ProductCatalog {
             _entries
                 .where(
                   (entry) =>
-                      words.every(entry.name.contains) ||
+                      words.every((word) => _hasWord(entry.name, word)) ||
                       entry.codes.any((code) => code.contains(query)),
                 )
                 .toList(),
@@ -105,18 +105,39 @@ class ProductCatalog {
   /// the same way the product search matches (\u00AB\u0628\u064A\u0628\u0633\u064A \u0644\u062A\u0631\u00BB finds \u00AB\u0644\u062A\u0631 \u0628\u064A\u0628\u0633\u064A\u00BB).
   static bool matchesWords(String text, String query) {
     if (query.isEmpty) return true;
-    return query.split(' ').every(text.contains);
+    return query.split(' ').every((word) => _hasWord(text, word));
   }
+
+  /// A word is found as typed, or without a leading «ال»/«وال»/«بال»… so «الابريق»
+  /// still finds «ابريق».
+  static bool _hasWord(String text, String word) {
+    if (text.contains(word)) return true;
+    final bare = word.replaceFirst(_article, '');
+    return bare.length >= 2 && bare != word && text.contains(bare);
+  }
+
+  static final _article = RegExp('^(?:[وفبكل])?ال');
+  static final _digits = RegExp('[٠-٩۰-۹]');
 
   static final _marks = RegExp(r'[\u064B-\u065F\u0670\u0640]');
   static final _alef = RegExp('[أإآٱ]');
   static final _spaces = RegExp(r'\s+');
+
+  /// One spelling for search: no diacritics or tatweel, ا for every alef, ي for ى/ئ, و for ؤ,
+  /// ه for ة, no lone hamza, and Western digits for the Arabic-Indic ones phone keyboards type.
   static String normalizeSearch(String value) => value
       .toLowerCase()
       .replaceAll(_marks, '')
       .replaceAll(_alef, 'ا')
       .replaceAll('ى', 'ي')
+      .replaceAll('ئ', 'ي')
+      .replaceAll('ؤ', 'و')
+      .replaceAll('ء', '')
       .replaceAll('ة', 'ه')
+      .replaceAllMapped(_digits, (match) {
+        final unit = match[0]!.codeUnitAt(0);
+        return '${unit >= 0x06F0 ? unit - 0x06F0 : unit - 0x0660}';
+      })
       .replaceAll(_spaces, ' ')
       .trim();
 }
