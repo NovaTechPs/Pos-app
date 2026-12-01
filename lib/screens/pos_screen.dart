@@ -597,6 +597,15 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _retryPendingAndConnection(int tick) async {
+    // Focus can drift off the barcode field while idle; bring it back when it rests on nothing
+    // in particular (not a field, product row or button the cashier moved to).
+    final focused = FocusManager.instance.primaryFocus;
+    if (_barcodeMayTakeFocus &&
+        (focused == null ||
+            focused is FocusScopeNode ||
+            focused == _keyboardFocusNode)) {
+      _barcodeFocusNode.requestFocus();
+    }
     if (!mounted || !_networkAvailable || ApiClient.sessionExpired.value) {
       return;
     }
@@ -2191,6 +2200,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         _showMessage(
           search
               ? 'تعذر العثور على الفاتورة: $error'
+              : error is ApiException &&
+                    error.message == PosService.latestInvoiceOffline
+              ? error.message
               : 'لا توجد فاتورة ${next ? 'أحدث' : 'أقدم'}.',
           isError: true,
         );
@@ -2884,6 +2896,8 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           _discountValid = true;
           _searchQuery = '';
           _barcodeController.clear();
+          // «السابقة» starts again from the newest invoice, this sale included.
+          _viewedInvoice = null;
           // As on the web, the next invoice is a sale again.
           _returnMode = false;
         });
@@ -2972,6 +2986,8 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     _barcodeDebounce?.cancel();
     setState(() {
       _searchQuery = '';
+      // «السابقة» starts again from the newest invoice.
+      _viewedInvoice = null;
       _editingInvoiceId = null;
       _activeHeldOrderId = null;
       _localHeldId = null;
@@ -3006,6 +3022,50 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// True when nothing is being typed elsewhere and no window covers the POS, so the
+  /// barcode field may take the focus back.
+  bool get _barcodeMayTakeFocus {
+    if (!mounted ||
+        !PosShell.isActive(context) ||
+        _barcodeFocusNode.hasFocus ||
+        _isCheckingOut ||
+        _isRepricing ||
+        _isLoading ||
+        _isRestoringCheckout ||
+        _missingBarcodeOpen ||
+        _holdPromptOpen) {
+      return false;
+    }
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    final focused = FocusManager.instance.primaryFocus;
+    final typing =
+        focused?.context?.findAncestorStateOfType<EditableTextState>() != null;
+    return !typing;
+  }
+
+  /// A key typed after the focus left every text field (seen on Windows after a while
+  /// idle) goes to the barcode field, so a scanner works without clicking it first.
+  bool _typeIntoBarcode(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    final character = event.character;
+    if (character == null ||
+        character.isEmpty ||
+        // Control keys and space (which presses a focused button) stay where they are.
+        character.codeUnitAt(0) <= 32 ||
+        character.codeUnitAt(0) == 127 ||
+        !_barcodeMayTakeFocus) {
+      return false;
+    }
+    final text = _barcodeController.text + character;
+    _barcodeController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _barcodeFocusNode.requestFocus();
+    _onBarcodeInput(text);
+    return true;
+  }
+
   bool _handleShortcut(KeyEvent event) {
     if (!mounted || !PosShell.isActive(context)) return false;
     final keyboard = HardwareKeyboard.instance;
@@ -3029,7 +3089,8 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       // clears the product search; F4 starts a new invoice.
       _ => null,
     };
-    if (action == null || event is KeyUpEvent) return false;
+    if (action == null) return _typeIntoBarcode(event);
+    if (event is KeyUpEvent) return false;
     if (event is! KeyDownEvent) return true;
     if (_shortcutRunning ||
         _missingBarcodeOpen ||

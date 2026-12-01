@@ -436,6 +436,84 @@ void main() {
   );
 
   testDesktopWidgets(
+    'an idle desktop POS keeps the barcode focus through the automatic sync',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer(lineContract: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PosScreen(user: user, networkStatus: TestNetworkStatus()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      workspace().barcodeFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(workspace().barcodeFocus.hasFocus, isTrue);
+      // Offline: every 10 seconds the POS also probes the server and refreshes on reconnect.
+      ApiClient.offline.value = true;
+      addTearDown(() => ApiClient.offline.value = false);
+      // The automatic sync runs every 10 seconds; leave the screen idle for three runs.
+      for (var second = 0; second < 30; second++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pumpAndSettle();
+      expect(
+        workspace().barcodeFocus.hasFocus,
+        isTrue,
+        reason: 'focus is on ${FocusManager.instance.primaryFocus}',
+      );
+      // Focus drifting to nothing comes back to the barcode within one sync tick.
+      workspace().barcodeFocus.unfocus();
+      await tester.pump();
+      expect(workspace().barcodeFocus.hasFocus, isFalse);
+      for (var second = 0; second < 11; second++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pumpAndSettle();
+      expect(workspace().barcodeFocus.hasFocus, isTrue);
+    },
+  );
+
+  testDesktopWidgets(
+    'a scan typed while no field has focus still reaches the barcode field',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer(lineContract: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PosScreen(user: user, networkStatus: TestNetworkStatus()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      workspace().barcodeFocus.unfocus();
+      await tester.pump();
+      expect(workspace().barcodeFocus.hasFocus, isFalse);
+      // The first key of the scan moves the focus and is kept in the field.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit0, character: '0');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit0);
+      await tester.pump();
+      expect(workspace().barcodeFocus.hasFocus, isTrue);
+      final barcode = find.byKey(const Key('pos-barcode-input'));
+      expect(tester.widget<TextField>(barcode).controller!.text, '0');
+      // The rest of the scan arrives as text input in the now focused field.
+      await tester.enterText(barcode, '00123');
+      await tester.pumpAndSettle();
+      expect(workspace().cart.single['product_id'], 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
     'barcode focus returns after picking a product, quantity buttons and removing a line',
     (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
@@ -709,6 +787,60 @@ void main() {
       workspace = tester.widget<PosWorkspace>(find.byType(PosWorkspace));
       expect(workspace.editingInvoiceId, 60);
       expect(workspace.cart.single['quantity'], 2);
+    },
+  );
+
+  testDesktopWidgets(
+    '«السابقة» after a new invoice starts again from the newest invoice',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final requests = <Uri>[];
+      Map<String, dynamic> invoice(int id) => {
+        'id': id,
+        'invoice_number': 'A1-$id',
+        'type': 'pos',
+        'editable_in_pos': true,
+        'total': 10,
+        'discount': 0,
+        'items': [
+          {
+            'product_id': 1,
+            'quantity': 1,
+            'unit_price': 10,
+            'total_price': 10,
+            'product': {'id': 1, 'name': 'قهوة'},
+          },
+        ],
+      };
+      mockServer(
+        savedInvoice: (request) {
+          requests.add(request.url);
+          final before = int.tryParse(
+            request.url.queryParameters['before'] ?? '',
+          );
+          return invoice(before == null ? 60 : before - 1);
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      // Walk back to an older invoice, then start a new one.
+      workspace().actions['الفاتورة السابقة']!();
+      await tester.pumpAndSettle();
+      workspace().actions['الفاتورة السابقة']!();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('فاتورة محفوظة A1-59'), findsOneWidget);
+      workspace().actions['فاتورة جديدة']!();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-viewed-invoice')), findsNothing);
+      workspace().actions['الفاتورة السابقة']!();
+      await tester.pumpAndSettle();
+      expect(requests.last.queryParameters.containsKey('before'), isFalse);
+      expect(find.textContaining('فاتورة محفوظة A1-60'), findsOneWidget);
     },
   );
 

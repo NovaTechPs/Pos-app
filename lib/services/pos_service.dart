@@ -16,6 +16,9 @@ class PosService {
   String? _freshCatalogToken;
   static String get baseUrl => ApiConfig.baseUrl;
 
+  static const latestInvoiceOffline =
+      'لا يوجد اتصال بالخادم؛ تظهر آخر الفواتير بعد عودة الاتصال والمزامنة.';
+
   Future<Map<String, dynamic>> fetchInvoice(
     int branchId, {
     int? before,
@@ -33,6 +36,13 @@ class PosService {
       ),
       cacheForOffline: true,
     );
+    // A saved copy of «the latest invoice» can be days old: never show it as the latest.
+    if (response.headers['x-wasla-offline'] == 'true' &&
+        before == null &&
+        after == null &&
+        (search == null || search.isEmpty)) {
+      throw const ApiException(latestInvoiceOffline);
+    }
     final data = await ApiException.decodeAsync(response);
     if (data['order'] is! Map) {
       throw const ApiException('لا توجد فاتورة مطابقة.');
