@@ -10,6 +10,7 @@ import '../widgets/desktop_pos_viewport.dart';
 import 'dashboard_screen.dart';
 import 'employee_screen.dart';
 import 'pos_screen.dart';
+import 'purchase_screen.dart';
 import 'returns_screen.dart';
 import 'sales_history_screen.dart';
 import 'wholesale_screen.dart';
@@ -150,6 +151,11 @@ class _PosShellState extends State<PosShell> {
           'لوحة التحكم': DashboardScreen(user: widget.user),
           'التقارير': ReportsScreen(user: widget.user),
           'مبيعات الجملة': WholesaleScreen(user: widget.user),
+          'فاتورة مبيعات': WholesaleScreen(
+            user: widget.user,
+            salesInvoice: true,
+          ),
+          'فاتورة مشتريات': PurchaseScreen(user: widget.user),
           'سند قبض مستقل': WholesaleReceiptScreen(user: widget.user),
           'قائمة الزيارات': CustomerVisitsScreen(user: widget.user),
           'سجل الفواتير': SalesHistoryScreen(user: widget.user),
@@ -585,34 +591,57 @@ class _PosShellState extends State<PosShell> {
   /// Desktop section sidebar: icons only while selling, labels when expanded.
   bool _sidebarExpanded = false;
 
-  static const _sidebarGroups = <(String, List<(String, IconData)>)>[
+  /// The web sidebar's groups, in its order: a group icon, then the app's sections in it.
+  static const _sidebarGroups = <(String, IconData, List<(String, IconData)>)>[
     (
-      'البيع',
+      'الرئيسية',
+      Icons.grid_view_rounded,
+      [('لوحة التحكم', Icons.dashboard_outlined)],
+    ),
+    (
+      'الزباين والموردون',
+      Icons.people_alt_outlined,
+      [('قائمة الزيارات', Icons.map_outlined)],
+    ),
+    (
+      'المخزون والمنتجات',
+      Icons.inventory_2_outlined,
+      [('طباعة الباركود', Icons.qr_code_2)],
+    ),
+    (
+      'الفواتير',
+      Icons.description_outlined,
       [
-        ('نقطة البيع', Icons.point_of_sale_outlined),
+        ('نقطة البيع', Icons.calculate_outlined),
+        ('فاتورة مبيعات', Icons.receipt_outlined),
         ('مبيعات الجملة', Icons.local_shipping_outlined),
-        ('مرتجعات المبيعات', Icons.assignment_return_outlined),
-        ('سند قبض مستقل', Icons.receipt_long_outlined),
+        ('مرتجعات المبيعات', Icons.undo_rounded),
+        ('فاتورة مشتريات', Icons.download_outlined),
         ('سجل الفواتير', Icons.history),
       ],
     ),
     (
-      'الإدارة',
+      'التقارير والحسابات',
+      Icons.bar_chart_rounded,
       [
-        ('لوحة التحكم', Icons.dashboard_outlined),
         ('التقارير', Icons.bar_chart_outlined),
+        ('سند قبض مستقل', Icons.receipt_long_outlined),
         ('شؤون الموظف', Icons.badge_outlined),
-        ('طباعة الباركود', Icons.qr_code_2),
       ],
     ),
     (
-      'النظام',
+      'المتجر والأدوات',
+      Icons.storefront_outlined,
       [
         ('المزامنة والفواتير المحلية', Icons.sync),
         ('إعدادات الطابعات', Icons.print_outlined),
       ],
     ),
   ];
+
+  /// Groups the cashier opened or closed; otherwise, as on the web, the first group and the
+  /// one holding the open section start open.
+  final Map<String, bool> _groupOpen = {};
 
   Widget _sidebar() => AnimatedContainer(
     key: const Key('desktop-sidebar'),
@@ -730,31 +759,87 @@ class _PosShellState extends State<PosShell> {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               children: [
-                for (final (group, items) in _sidebarGroups)
-                  if (items.any(
-                    (entry) => departments.containsKey(entry.$1),
-                  )) ...[
-                    Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        6,
-                        14,
-                        6,
-                        4,
-                      ),
-                      child: expanded
-                          ? Text(
-                              group,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: muted,
+                for (final (index, (group, groupIcon, entries))
+                    in _sidebarGroups.indexed)
+                  if (entries.any((entry) => departments.containsKey(entry.$1)))
+                    ...() {
+                      final items = [
+                        for (final entry in entries)
+                          if (departments.containsKey(entry.$1)) entry,
+                      ];
+                      // Icons only: every section stays one click away, groups as dividers.
+                      if (!expanded) {
+                        return [
+                          if (index > 0)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 6),
+                              child: Divider(height: 1),
+                            ),
+                          for (final (title, icon) in items) item(title, icon),
+                        ];
+                      }
+                      final open =
+                          _groupOpen[group] ??
+                          (index == 0 ||
+                              items.any((entry) => entry.$1 == current));
+                      return [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: InkWell(
+                            key: ValueKey('sidebar-group-$group'),
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                setState(() => _groupOpen[group] = !open),
+                            child: SizedBox(
+                              height: 40,
+                              child: Row(
+                                children: [
+                                  const SizedBox(width: 10),
+                                  Icon(groupIcon, size: 20, color: primary),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      group,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: ink,
+                                      ),
+                                    ),
+                                  ),
+                                  AnimatedRotation(
+                                    turns: open ? .5 : 0,
+                                    duration: const Duration(milliseconds: 150),
+                                    child: const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 20,
+                                      color: muted,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
                               ),
-                            )
-                          : const Divider(height: 1),
-                    ),
-                    for (final (title, icon) in items)
-                      if (departments.containsKey(title)) item(title, icon),
-                  ],
+                            ),
+                          ),
+                        ),
+                        if (open)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 12,
+                              bottom: 4,
+                            ),
+                            child: Column(
+                              children: [
+                                for (final (title, icon) in items)
+                                  item(title, icon),
+                              ],
+                            ),
+                          ),
+                        const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      ];
+                    }(),
               ],
             ),
           ),

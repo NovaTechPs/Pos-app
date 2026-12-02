@@ -46,8 +46,9 @@ abstract final class ReceiptBuilder {
       }
       final sum = total(existing) + total(item);
       existing['quantity'] = double.parse(
-        ((SaleData.number(existing['quantity']) ?? 0) + count)
-            .toStringAsFixed(6),
+        ((SaleData.number(existing['quantity']) ?? 0) + count).toStringAsFixed(
+          6,
+        ),
       );
       if (existing['promotion_total'] != null ||
           item['promotion_total'] != null) {
@@ -117,36 +118,35 @@ abstract final class ReceiptBuilder {
       String value, {
       bool prominent = false,
       String? unit,
-    }) =>
-        pw.Container(
-          margin: const pw.EdgeInsets.only(top: 4),
-          padding: pw.EdgeInsets.symmetric(
-            vertical: prominent ? 5 : 3,
-            horizontal: 4,
+    }) => pw.Container(
+      margin: const pw.EdgeInsets.only(top: 4),
+      padding: pw.EdgeInsets.symmetric(
+        vertical: prominent ? 5 : 3,
+        horizontal: 4,
+      ),
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: lines, width: prominent ? 1.8 : .9),
+      ),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.center,
+        children: [
+          text(label, size: prominent ? 13 : 11),
+          // A bracketed unit inside Arabic text flips its brackets.
+          if (unit != null)
+            text(
+              ' ($unit)',
+              size: prominent ? 13 : 11,
+              direction: pw.TextDirection.ltr,
+            ),
+          text(' : ', size: prominent ? 13 : 11),
+          text(
+            value,
+            size: prominent ? 14 : 11,
+            direction: pw.TextDirection.ltr,
           ),
-          decoration: pw.BoxDecoration(
-            border: pw.Border.all(color: lines, width: prominent ? 1.8 : .9),
-          ),
-          child: pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.center,
-            children: [
-              text(label, size: prominent ? 13 : 11),
-              // A bracketed unit inside Arabic text flips its brackets.
-              if (unit != null)
-                text(
-                  ' ($unit)',
-                  size: prominent ? 13 : 11,
-                  direction: pw.TextDirection.ltr,
-                ),
-              text(' : ', size: prominent ? 13 : 11),
-              text(
-                value,
-                size: prominent ? 14 : 11,
-                direction: pw.TextDirection.ltr,
-              ),
-            ],
-          ),
-        );
+        ],
+      ),
+    );
     String date(DateTime value) =>
         '${value.year}/${value.month.toString().padLeft(2, '0')}/${value.day.toString().padLeft(2, '0')}';
     String time(DateTime value) =>
@@ -215,6 +215,8 @@ abstract final class ReceiptBuilder {
         order['type'] == 'return' || (order['type'] != 'receipt' && total < 0);
     final title = order['type'] == 'receipt'
         ? 'سند قبض'
+        : order['type'] == 'purchase'
+        ? 'فاتورة مشتريات'
         : (isReturn ? 'فاتورة مرتجع' : 'فاتورة بيع');
     const shade = PdfColor.fromInt(0xFFE5E7EB);
     final quantities = items.fold<double>(
@@ -290,7 +292,10 @@ abstract final class ReceiptBuilder {
                   pw.SizedBox(height: 3),
                   if (customer != null &&
                       !_walkInNames.contains('$customer'.trim()))
-                    text('الزبون: $customer', size: 10),
+                    text(
+                      '${order['type'] == 'purchase' ? 'المورد' : 'الزبون'}: $customer',
+                      size: 10,
+                    ),
                   if (delivery.isNotEmpty)
                     pw.Container(
                       margin: const pw.EdgeInsets.only(top: 3, bottom: 4),
@@ -388,8 +393,7 @@ abstract final class ReceiptBuilder {
                     'المجموع',
                     amount(discount.abs() > .004 ? total + discount : total),
                   ),
-                  if (discount.abs() > .004)
-                    summary('الخصم', amount(discount)),
+                  if (discount.abs() > .004) summary('الخصم', amount(discount)),
                   summary(
                     'الصافي للدفع',
                     amount(total),
