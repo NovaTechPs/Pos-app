@@ -802,6 +802,70 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets(
+    'payment and method share a row and notes are edited in a popup',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        const MaterialApp(home: WholesaleScreen(user: user)),
+      );
+      await tester.pumpAndSettle();
+      await tapProduct(tester);
+      await tester.pumpAndSettle();
+      if (find.text('إضافة إلى الفاتورة').evaluate().isNotEmpty) {
+        await tester.ensureVisible(find.text('حفظ'));
+        await tester.tap(find.text('حفظ'));
+        await tester.pumpAndSettle();
+      }
+      final paid = find.widgetWithText(TextField, 'الدفعة');
+      final method = find.byType(DropdownButtonFormField<String>);
+      final notes = find.byKey(const Key('wholesale-notes-button'));
+      await tester.ensureVisible(paid);
+      await tester.pumpAndSettle();
+      // One row: «الدفعة», «طريقة الدفع» and the notes button.
+      final row = tester.getCenter(paid).dy;
+      expect((tester.getCenter(method.last).dy - row).abs(), lessThan(12));
+      expect((tester.getCenter(notes).dy - row).abs(), lessThan(12));
+      expect(find.widgetWithText(TextField, 'ملاحظات'), findsNothing);
+
+      // «إلغاء» keeps the notes as they were.
+      await tester.tap(notes);
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('wholesale-notes-field'));
+      await tester.enterText(field, 'لا تحفظ');
+      await tester.tap(find.text('إلغاء'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('wholesale-notes-preview')),
+        findsNothing,
+      );
+
+      // «حفظ» stores them, shows them and sends them with the invoice.
+      await tester.ensureVisible(notes);
+      await tester.pumpAndSettle();
+      await tester.tap(notes);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'تسليم بعد الظهر');
+      await tester.tap(find.widgetWithText(FilledButton, 'حفظ'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('ملاحظات: تسليم بعد الظهر'), findsOneWidget);
+      await tester.enterText(paid, '10');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('حفظ الفاتورة'));
+      await tester.tap(find.text('حفظ الفاتورة'));
+      await tester.pumpAndSettle();
+      expect(submitted?['notes'], 'تسليم بعد الظهر');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('a price below cost shows a red notice once per line', (
     tester,
   ) async {

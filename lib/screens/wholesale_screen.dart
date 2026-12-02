@@ -1771,147 +1771,197 @@ class _WholesaleScreenState extends State<WholesaleScreen>
         _amountRow('الصافي للدفع', _total, bold: true),
       ]);
 
-  Widget _paymentPanel() => _section(
-    'الدفع والطباعة',
-    'wholesale-payment-section',
-    [
-      TextField(
-        controller: _paidController,
-        enabled: !_locked && _invoice == null,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(
-          labelText: 'الدفعة',
-          hintText: '0.00',
-          helperText: _invoice == null
-              ? 'سند قبض يُحفظ مع الفاتورة ويرتبط بها'
-              : 'عدّلها من زر «تعديل السند» أعلى الفاتورة.',
-        ),
-        onChanged: (_) => _changed(),
+  /// «ملاحظات» as a button beside the payment; filled when the invoice has notes.
+  Widget _notesButton() {
+    final hasNotes = _notesController.text.trim().isNotEmpty;
+    return IconButton.filledTonal(
+      key: const Key('wholesale-notes-button'),
+      tooltip: hasNotes ? 'تعديل الملاحظات' : 'ملاحظات',
+      onPressed: _locked ? null : _editNotes,
+      isSelected: hasNotes,
+      icon: Badge(
+        isLabelVisible: hasNotes,
+        smallSize: 8,
+        child: Icon(hasNotes ? Icons.sticky_note_2 : Icons.edit_note),
       ),
-      Wrap(
-        spacing: 6,
-        children: [
-          for (final amount in [50, 100, 200])
-            TextButton(
-              onPressed: _locked || _invoice != null
-                  ? null
-                  : () {
-                      _paidController.text = money(
-                        amount > _total ? _total : amount,
-                      );
-                      _changed();
-                    },
-              child: Text('$amount'),
+    );
+  }
+
+  /// Notes open in a popup; «حفظ» keeps them and «إلغاء» leaves them as they were.
+  Future<void> _editNotes() async {
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (_) => _NotesDialog(initial: _notesController.text),
+    );
+    if (!mounted || saved == null || _locked) return;
+    _notesController.text = saved.trim();
+    _changed();
+  }
+
+  Widget
+  _paymentPanel() => _section('الدفع والطباعة', 'wholesale-payment-section', [
+    // One row: the payment, its method and a notes button that opens a popup.
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _paidController,
+            enabled: !_locked && _invoice == null,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'الدفعة',
+              hintText: '0.00',
             ),
+            onChanged: (_) => _changed(),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            key: ValueKey(_paymentMethod),
+            initialValue: _paymentMethod,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'طريقة الدفع'),
+            items: const [
+              DropdownMenuItem(value: 'cash', child: Text('نقدي')),
+              DropdownMenuItem(value: 'card', child: Text('بطاقة')),
+              DropdownMenuItem(
+                value: 'bank_transfer',
+                child: Text('تحويل بنكي'),
+              ),
+              DropdownMenuItem(value: 'cheque', child: Text('شيك')),
+            ],
+            onChanged: _locked || _invoice != null
+                ? null
+                : (v) {
+                    _paymentMethod = v!;
+                    _changed();
+                  },
+          ),
+        ),
+        const SizedBox(width: 4),
+        _notesButton(),
+      ],
+    ),
+    Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        _invoice == null
+            ? 'سند قبض يُحفظ مع الفاتورة ويرتبط بها'
+            : 'عدّلها من زر «تعديل السند» أعلى الفاتورة.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ),
+    Wrap(
+      spacing: 6,
+      children: [
+        for (final amount in [50, 100, 200])
           TextButton(
             onPressed: _locked || _invoice != null
                 ? null
                 : () {
-                    _paidController.text = money(_total);
+                    _paidController.text = money(
+                      amount > _total ? _total : amount,
+                    );
                     _changed();
                   },
-            child: const Text('كامل المبلغ'),
+            child: Text('$amount'),
           ),
-        ],
+        TextButton(
+          onPressed: _locked || _invoice != null
+              ? null
+              : () {
+                  _paidController.text = money(_total);
+                  _changed();
+                },
+          child: const Text('كامل المبلغ'),
+        ),
+      ],
+    ),
+    _amountRow('المتبقي على الحساب', _total - _paid),
+    if (_paid > _total + .005 && _customerId != null)
+      _amountRow('الزيادة تسدد الرصيد أو تصبح رصيداً للعميل', _paid - _total),
+    if (_notesController.text.trim().isNotEmpty)
+      InkWell(
+        onTap: _locked ? null : _editNotes,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            'ملاحظات: ${_notesController.text.trim()}',
+            key: const ValueKey('wholesale-notes-preview'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
       ),
-      _amountRow('المتبقي على الحساب', _total - _paid),
-      if (_paid > _total + .005 && _customerId != null)
-        _amountRow('الزيادة تسدد الرصيد أو تصبح رصيداً للعميل', _paid - _total),
-      DropdownButtonFormField<String>(
-        key: ValueKey(_paymentMethod),
-        initialValue: _paymentMethod,
-        decoration: const InputDecoration(labelText: 'طريقة الدفع'),
-        items: const [
-          DropdownMenuItem(value: 'cash', child: Text('نقدي')),
-          DropdownMenuItem(value: 'card', child: Text('بطاقة')),
-          DropdownMenuItem(value: 'bank_transfer', child: Text('تحويل بنكي')),
-          DropdownMenuItem(value: 'cheque', child: Text('شيك')),
-        ],
-        onChanged: _locked || _invoice != null
-            ? null
-            : (v) {
-                _paymentMethod = v!;
-                _changed();
-              },
-      ),
-      const SizedBox(height: 10),
-      TextField(
-        controller: _notesController,
-        enabled: !_locked,
-        maxLines: 2,
-        maxLength: 500,
-        decoration: const InputDecoration(labelText: 'ملاحظات'),
-        onChanged: (_) => _changed(),
-      ),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('إرسال PDF عبر واتساب بعد الحفظ'),
-        value: _whatsapp,
-        onChanged: _locked ? null : (v) => setState(() => _whatsapp = v!),
-      ),
+    CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('إرسال PDF عبر واتساب بعد الحفظ'),
+      value: _whatsapp,
+      onChanged: _locked ? null : (v) => setState(() => _whatsapp = v!),
+    ),
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        FilledButton(
+          key: const Key('wholesale-save-print'),
+          onPressed: _locked || _cart.isEmpty ? null : () => _save(print: true),
+          child: BusyButtonContent(
+            busy: _saving && _savingWithPrint,
+            icon: Icons.print,
+            label: 'حفظ وطباعة',
+            busyLabel: 'جاري الحفظ…',
+          ),
+        ),
+        OutlinedButton(
+          key: const Key('wholesale-save'),
+          onPressed: _locked || _cart.isEmpty ? null : () => _save(),
+          child: BusyButtonContent(
+            busy: _saving && !_savingWithPrint,
+            icon: Icons.save,
+            label: 'حفظ الفاتورة',
+            busyLabel: 'جاري الحفظ…',
+          ),
+        ),
+      ],
+    ),
+    if (_invoice != null)
       Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
-          FilledButton(
-            key: const Key('wholesale-save-print'),
-            onPressed: _locked || _cart.isEmpty
-                ? null
-                : () => _save(print: true),
-            child: BusyButtonContent(
-              busy: _saving && _savingWithPrint,
-              icon: Icons.print,
-              label: 'حفظ وطباعة',
-              busyLabel: 'جاري الحفظ…',
-            ),
+          TextButton(
+            onPressed: () => _print(_invoice!),
+            child: const Text('طباعة'),
           ),
-          OutlinedButton(
-            key: const Key('wholesale-save'),
-            onPressed: _locked || _cart.isEmpty ? null : () => _save(),
-            child: BusyButtonContent(
-              busy: _saving && !_savingWithPrint,
-              icon: Icons.save,
-              label: 'حفظ الفاتورة',
-              busyLabel: 'جاري الحفظ…',
-            ),
+          TextButton(
+            onPressed: () => _print(_invoice!, share: true),
+            child: const Text('مشاركة PDF'),
+          ),
+          TextButton(
+            onPressed: () => _openWhatsApp(_invoice!),
+            child: const Text('إرسال PDF عبر واتساب'),
           ),
         ],
       ),
-      if (_invoice != null)
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            TextButton(
-              onPressed: () => _print(_invoice!),
-              child: const Text('طباعة'),
-            ),
-            TextButton(
-              onPressed: () => _print(_invoice!, share: true),
-              child: const Text('مشاركة PDF'),
-            ),
-            TextButton(
-              onPressed: () => _openWhatsApp(_invoice!),
-              child: const Text('إرسال PDF عبر واتساب'),
-            ),
-          ],
-        ),
-      if (_lastSaved != null && _invoice == null)
-        Wrap(
-          spacing: 8,
-          children: [
-            TextButton(
-              onPressed: () => _print(_lastSaved!),
-              child: const Text('طباعة آخر فاتورة'),
-            ),
-            TextButton(
-              onPressed: () => _print(_lastSaved!, share: true),
-              child: const Text('مشاركة آخر فاتورة'),
-            ),
-          ],
-        ),
-    ],
-  );
+    if (_lastSaved != null && _invoice == null)
+      Wrap(
+        spacing: 8,
+        children: [
+          TextButton(
+            onPressed: () => _print(_lastSaved!),
+            child: const Text('طباعة آخر فاتورة'),
+          ),
+          TextButton(
+            onPressed: () => _print(_lastSaved!, share: true),
+            child: const Text('مشاركة آخر فاتورة'),
+          ),
+        ],
+      ),
+  ]);
 
   @override
   Widget build(BuildContext context) => Directionality(
@@ -2014,5 +2064,54 @@ class _WholesaleScreenState extends State<WholesaleScreen>
               ],
             ),
     ),
+  );
+}
+
+/// «ملاحظات الفاتورة» popup; it owns its text so closing it never touches a disposed field.
+class _NotesDialog extends StatefulWidget {
+  const _NotesDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_NotesDialog> createState() => _NotesDialogState();
+}
+
+class _NotesDialogState extends State<_NotesDialog> {
+  late final _text = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('ملاحظات الفاتورة'),
+    content: SizedBox(
+      width: 420,
+      child: TextField(
+        key: const Key('wholesale-notes-field'),
+        controller: _text,
+        autofocus: true,
+        minLines: 3,
+        maxLines: 6,
+        maxLength: 500,
+        decoration: const InputDecoration(
+          hintText: 'اكتب ملاحظة تظهر على الفاتورة',
+          border: OutlineInputBorder(),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('إلغاء'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _text.text),
+        child: const Text('حفظ'),
+      ),
+    ],
   );
 }
