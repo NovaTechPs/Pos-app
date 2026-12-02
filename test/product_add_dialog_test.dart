@@ -56,7 +56,13 @@ void main() {
         '١٠',
       );
       await tester.pump();
-      expect(find.text('₪ 650.00'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(find.byKey(const Key('add-product-total')))
+            .controller!
+            .text,
+        '650.00',
+      );
       expect(result, isNull);
       await tester.tap(find.text('حفظ'));
       await tester.pumpAndSettle();
@@ -114,9 +120,46 @@ void main() {
     expect(find.text('₪ 60.00'), findsOneWidget);
     await tester.tap(find.text('استخدام هذا السعر'));
     await tester.pumpAndSettle();
-    expect(find.text('60.00'), findsOneWidget);
+    expect(find.text('60.00'), findsNWidgets(2)); // price and total
     expect(find.text('إضافة إلى الفاتورة'), findsOneWidget);
   });
+
+  testWidgets(
+    'quantity, price and total are linked: changing one updates the others',
+    (tester) async {
+      ProductSelection? result;
+      await open(tester, result: (value) => result = value);
+      String text(String key) =>
+          tester.widget<TextFormField>(find.byKey(Key(key))).controller!.text;
+      final quantity = find.byKey(const Key('add-product-quantity'));
+      final price = find.byKey(const Key('add-product-price'));
+      final total = find.byKey(const Key('add-product-total'));
+      expect(text('add-product-total'), '65.00');
+      // Quantity → total.
+      await tester.enterText(quantity, '4');
+      await tester.pump();
+      expect(text('add-product-total'), '260.00');
+      // Price → total.
+      await tester.enterText(price, '60');
+      await tester.pump();
+      expect(text('add-product-total'), '240.00');
+      // Total → price (total ÷ quantity).
+      await tester.ensureVisible(total);
+      await tester.enterText(total, '200');
+      await tester.pump();
+      expect(text('add-product-price'), '50.00');
+      // + on the quantity keeps the new price and moves the total.
+      await tester.tap(find.byTooltip('زيادة الكمية'));
+      await tester.pump();
+      expect(text('add-product-quantity'), '5');
+      expect(text('add-product-total'), '250.00');
+      await tester.ensureVisible(find.text('حفظ'));
+      await tester.tap(find.text('حفظ'));
+      await tester.pumpAndSettle();
+      expect(result?.quantity, 5);
+      expect(result?.price, 50);
+    },
+  );
 
   testWidgets('history explains missing customer and network failure', (
     tester,

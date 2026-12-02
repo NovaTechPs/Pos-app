@@ -99,11 +99,44 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
     });
   }
 
+  /// «المجموع»: quantity × price. Typing it sets the price to total ÷ quantity instead.
+  late final _total = TextEditingController(
+    text: (widget.price * widget.minimum).toStringAsFixed(2),
+  );
+  late final FocusNode _totalFocus = FocusNode()
+    ..addListener(() {
+      if (_totalFocus.hasFocus) {
+        _selectAll(_total);
+      } else {
+        // Leaving the field shows the exact total of the rounded price.
+        _syncTotal();
+      }
+    });
+
+  /// Quantity or price changed: the total follows.
+  void _syncTotal() {
+    final value = (price ?? 0) * (quantity ?? 0);
+    final text = value.isFinite ? value.toStringAsFixed(2) : '';
+    if (_total.text != text) _total.text = text;
+  }
+
+  /// The total was typed: the price becomes total ÷ quantity.
+  void _onTotal(String value) {
+    final total = SaleData.number(value);
+    final count = quantity;
+    if (total != null && total >= 0 && count != null && count > 0) {
+      _price.text = (total / count).toStringAsFixed(2);
+    }
+    setState(() {});
+  }
+
   @override
   void dispose() {
     _price.dispose();
     _quantity.dispose();
+    _total.dispose();
     _quantityFocus.dispose();
+    _totalFocus.dispose();
     super.dispose();
   }
 
@@ -185,7 +218,10 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
       ),
     );
     if (mounted && selected != null) {
-      setState(() => _price.text = selected.toStringAsFixed(2));
+      setState(() {
+        _price.text = selected.toStringAsFixed(2);
+        _syncTotal();
+      });
     }
   }
 
@@ -196,7 +232,10 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
     if (widget.available != null && widget.available! >= widget.minimum) {
       next = next.clamp(widget.minimum, widget.available!).toDouble();
     }
-    setState(() => _quantity.text = _format(next));
+    setState(() {
+      _quantity.text = _format(next);
+      _syncTotal();
+    });
   }
 
   Future<void> _showProductDetails() => showDialog<void>(
@@ -359,32 +398,78 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
                 ),
                 const SizedBox(height: 18),
                 _quantityControls(green, total),
-                const SizedBox(height: 18),
-                TextFormField(
-                  key: const Key('add-product-price'),
-                  controller: _price,
-                  selectAllOnFocus: true,
-                  onTap: () => _selectAll(_price),
-                  textDirection: TextDirection.ltr,
-                  textAlign: TextAlign.center,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  style: const TextStyle(fontSize: 24, color: ink),
-                  decoration: const InputDecoration(
-                    labelText: 'السعر',
-                    prefixText: '₪',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(18)),
+                const SizedBox(height: 14),
+                // Price and total side by side, linked to the quantity: any of the three
+                // updates the others. One row keeps «حفظ» on a POS phone screen.
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        key: const Key('add-product-price'),
+                        controller: _price,
+                        selectAllOnFocus: true,
+                        onTap: () => _selectAll(_price),
+                        textDirection: TextDirection.ltr,
+                        textAlign: TextAlign.center,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: const TextStyle(fontSize: 22, color: ink),
+                        decoration: const InputDecoration(
+                          labelText: 'السعر',
+                          prefixText: '₪',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.all(Radius.circular(18)),
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 18,
+                          ),
+                        ),
+                        onChanged: (_) => setState(_syncTotal),
+                        validator: (_) => price == null || price! < 0
+                            ? 'أدخل سعراً صحيحاً'
+                            : null,
+                      ),
                     ),
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 20,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        key: const Key('add-product-total'),
+                        controller: _total,
+                        focusNode: _totalFocus,
+                        textDirection: TextDirection.ltr,
+                        textAlign: TextAlign.center,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 22,
+                          color: ink,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'المجموع',
+                          prefixText: '₪',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.all(Radius.circular(18)),
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 18,
+                          ),
+                        ),
+                        onChanged: _onTotal,
+                        validator: (value) {
+                          final entered = SaleData.number(value);
+                          return entered == null || entered < 0
+                              ? 'أدخل مجموعاً صحيحاً'
+                              : null;
+                        },
+                      ),
                     ),
-                  ),
-                  onChanged: (_) => setState(() {}),
-                  validator: (_) =>
-                      price == null || price! < 0 ? 'أدخل سعراً صحيحاً' : null,
+                  ],
                 ),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -395,33 +480,6 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Text(
-                      'الإجمالي',
-                      style: TextStyle(color: muted, fontSize: 17),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: Text(
-                          total.isFinite
-                              ? '₪ ${total.toStringAsFixed(2)}'
-                              : '—',
-                          textDirection: TextDirection.ltr,
-                          style: const TextStyle(
-                            color: ink,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
                 Directionality(
                   textDirection: TextDirection.rtl,
                   child: Row(
@@ -557,7 +615,7 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
                 hintText: 'الكمية',
                 contentPadding: EdgeInsets.symmetric(vertical: 18),
               ),
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(_syncTotal),
               validator: (_) {
                 if (quantity == null ||
                     quantity! < widget.minimum ||
