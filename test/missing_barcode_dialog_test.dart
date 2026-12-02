@@ -97,10 +97,7 @@ void main() {
       expect(writes, 0);
       await tester.tap(find.text('لا'));
       await tester.pumpAndSettle();
-      expect(
-        find.widgetWithText(TextField, 'بحث عن صنف موجود'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('missing-barcode-search')), findsOneWidget);
       await tester.tap(find.text('إلغاء'));
       await tester.pumpAndSettle();
     },
@@ -125,7 +122,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'قهوة');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, 'قهوة'));
+      final card = find.byKey(const ValueKey('missing-barcode-product-21'));
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
       await tester.pumpAndSettle();
       expect(body, {'branch_id': 1, 'product_id': 21, 'barcode': '00AbC'});
       expect(writes, 1);
@@ -138,7 +138,7 @@ void main() {
     tester,
   ) async {
     await show(tester);
-      Focus.of(tester.element(find.text('نعم'))).requestFocus();
+    Focus.of(tester.element(find.text('نعم'))).requestFocus();
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
@@ -208,12 +208,74 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'قهوة');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, 'قهوة'));
+      final card = find.byKey(const ValueKey('missing-barcode-product-21'));
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
       await tester.pumpAndSettle();
       expect(writes, 0);
       expect(find.textContaining('يتطلبان الاتصال بالخادم'), findsOneWidget);
       await tester.tap(find.text('إلغاء'));
       await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'like the web: arrows walk the buttons, «لا» keeps them and links from a result card',
+    (tester) async {
+      Map<String, dynamic>? body;
+      ApiClient.client = MockClient((request) async {
+        body = Map<String, dynamic>.from(jsonDecode(request.body));
+        return http.Response.bytes(
+          utf8.encode(
+            '{"product":{"id":21,"name":"قهوة","barcodes":[{"barcode":"00AbC"}]}}',
+          ),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      await show(tester);
+      // The focused node belongs to the InkWell with this key.
+      bool focused(String key) =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<InkWell>()
+              ?.key ==
+          Key(key);
+      // The first arrow lands on «نعم», the next on «لا».
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(
+        Focus.of(tester.element(find.text('نعم'))).hasPrimaryFocus,
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(Focus.of(tester.element(find.text('لا'))).hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      // The explanation and the three buttons stay; the link box opens with its search focused.
+      expect(find.text('اضغط نعم لإضافته لصنف جديد.'), findsOneWidget);
+      expect(find.text('نعم'), findsOneWidget);
+      expect(find.byKey(const Key('missing-barcode-attach')), findsOneWidget);
+      expect(find.text('ربط الباركود'), findsOneWidget);
+      expect(find.text('ابدأ بكتابة اسم الصنف أو رقمه للبحث.'), findsOneWidget);
+      final search = find.byKey(const Key('missing-barcode-search'));
+      expect(
+        tester.widget<TextField>(search).focusNode!.hasPrimaryFocus,
+        isTrue,
+      );
+      await tester.enterText(search, 'قهوة');
+      await tester.pumpAndSettle();
+      expect(find.text('ربط'), findsOneWidget);
+      expect(find.text('رقم الصنف: 21'), findsOneWidget);
+      // ↓ from the search reaches the card; Enter links the barcode to it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(focused('missing-barcode-product-21'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(body, {'branch_id': 1, 'product_id': 21, 'barcode': '00AbC'});
+      expect(find.byType(MissingBarcodeDialog), findsNothing);
     },
   );
 }
