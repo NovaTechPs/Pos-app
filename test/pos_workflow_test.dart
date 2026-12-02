@@ -546,6 +546,10 @@ void main() {
       await tester.tap(find.byKey(const Key('pos-catalog-search')));
       workspace().onRemove(0);
       await tester.pumpAndSettle();
+      // Removing asks first; «نعم» deletes the line.
+      expect(workspace().cart, hasLength(1));
+      await tester.tap(find.byKey(const Key('pos-remove-line-yes')));
+      await tester.pumpAndSettle();
       expect(workspace().barcodeFocus.hasFocus, true);
       expect(workspace().cart, isEmpty);
     },
@@ -640,6 +644,17 @@ void main() {
       await tester.tap(find.text('الكل'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('pos-product-0')), findsOneWidget);
+      // Picking a product found by name and price clears both, ready for the next search.
+      final cartBefore = workspace().cart.length;
+      await tester.enterText(search, 'قهوة');
+      await tester.enterText(price, firstPrice.toStringAsFixed(2));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('pos-product-0')));
+      await tester.pumpAndSettle();
+      expect(workspace().cart.length, greaterThan(cartBefore));
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      expect(tester.widget<TextField>(price).controller!.text, isEmpty);
+      expect(find.text('مسح السعر'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -687,7 +702,40 @@ void main() {
       expect(focusedItem(), const ValueKey('sidebar-نقطة البيع'));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      expect(focusedItem(), const ValueKey('sidebar-مبيعات الجملة'));
+      expect(focusedItem(), const ValueKey('sidebar-فاتورة مبيعات'));
+
+      // Grouped like the web sidebar: the first group and the open section's group start
+      // open; the others open with their header.
+      for (final group in [
+        'الرئيسية',
+        'الزباين والموردون',
+        'المخزون والمنتجات',
+        'الفواتير',
+        'التقارير والحسابات',
+        'المتجر والأدوات',
+      ]) {
+        expect(
+          find.byKey(ValueKey('sidebar-group-$group')),
+          findsOneWidget,
+          reason: group,
+        );
+      }
+      expect(find.byKey(const ValueKey('sidebar-لوحة التحكم')), findsOne);
+      expect(find.byKey(const ValueKey('sidebar-فاتورة مشتريات')), findsOne);
+      expect(
+        find.byKey(const ValueKey('sidebar-إعدادات الطابعات')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('sidebar-group-المتجر والأدوات')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sidebar-group-الفواتير')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('sidebar-فاتورة مشتريات')),
+        findsNothing,
+      );
 
       await tester.tap(find.byKey(const ValueKey('sidebar-إعدادات الطابعات')));
       // The printer screen keeps a spinner running while it looks for printers.
@@ -739,8 +787,17 @@ void main() {
       workspace.actions['الفاتورة السابقة']!();
       await tester.pumpAndSettle();
       expect(requests.single.queryParameters['branch_id'], '1');
-      expect(find.byKey(const Key('pos-viewed-invoice')), findsOneWidget);
-      expect(find.textContaining('فاتورة محفوظة A1-60'), findsOneWidget);
+      expect(find.byKey(const Key('pos-viewing-pill')), findsOneWidget);
+      // The invoice number, customer and date show above the lines it opened.
+      expect(find.byKey(const Key('pos-viewed-invoice-note')), findsOneWidget);
+      expect(
+        find.textContaining('فاتورة محفوظة A1-60 — زبون عام'),
+        findsOneWidget,
+      );
+      // The desktop toolbar has these buttons already: no separate saved-invoice bar,
+      // and «حفظ» reads «تعديل».
+      expect(find.byKey(const Key('pos-viewed-invoice')), findsNothing);
+      expect(find.text('تعديل'), findsOneWidget);
       workspace = tester.widget<PosWorkspace>(find.byType(PosWorkspace));
       expect(workspace.cart.single['quantity'], 2);
       expect(workspace.editingInvoiceId, isNull);
@@ -766,27 +823,82 @@ void main() {
         );
         expect(find.textContaining('احفظ فاتورة أولاً'), findsNothing);
       }
-      expect(find.byKey(const Key('pos-viewed-invoice')), findsOneWidget);
+      expect(find.byKey(const Key('pos-viewing-pill')), findsOneWidget);
 
       // Older web/wholesale invoices come from the server too, but stay view-only here.
       await tester.tap(find.text('السابقة').last);
       await tester.pumpAndSettle();
       expect(find.textContaining('فاتورة محفوظة A1-59'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('pos-unlock-invoice')));
+      await tester.tap(find.text('تعديل').last);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('pos-viewed-invoice')), findsOneWidget);
+      expect(find.byKey(const Key('pos-viewing-pill')), findsOneWidget);
 
       // Back to the POS invoice, «تعديل» unlocks it for editing.
       await tester.tap(find.text('التالية').last);
       await tester.pumpAndSettle();
       expect(requests.last.queryParameters['after'], '59');
       expect(find.textContaining('فاتورة محفوظة A1-60'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('pos-unlock-invoice')));
+      await tester.tap(find.text('تعديل').last);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('pos-viewed-invoice')), findsNothing);
+      expect(find.byKey(const Key('pos-viewing-pill')), findsNothing);
       workspace = tester.widget<PosWorkspace>(find.byType(PosWorkspace));
       expect(workspace.editingInvoiceId, 60);
       expect(workspace.cart.single['quantity'], 2);
+    },
+  );
+
+  testDesktopWidgets(
+    '«تعديل» asks the server when the app wrongly thinks it is offline',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var serverUp = true;
+      mockServer(
+        onRequest: (_) {
+          if (!serverUp) throw http.ClientException('no route');
+        },
+        savedInvoice: (_) => {
+          'id': 60,
+          'invoice_number': 'A1-60',
+          'type': 'pos',
+          'editable_in_pos': true,
+          'total': 10,
+          'discount': 0,
+          'items': [
+            {
+              'product_id': 1,
+              'quantity': 1,
+              'unit_price': 10,
+              'total_price': 10,
+              'product': {'id': 1, 'name': 'قهوة'},
+            },
+          ],
+        },
+      );
+      addTearDown(() => ApiClient.offline.value = false);
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      workspace().actions['الفاتورة السابقة']!();
+      await tester.pumpAndSettle();
+
+      // Server really down: «تعديل» is refused.
+      serverUp = false;
+      ApiClient.offline.value = true;
+      await tester.tap(find.text('تعديل').last);
+      await tester.pumpAndSettle();
+      expect(find.text('اتصل بالخادم لتعديل فاتورة محفوظة.'), findsOneWidget);
+      expect(workspace().editingInvoiceId, isNull);
+
+      // The flag is stuck on but the server answers: «تعديل» works and the flag clears.
+      serverUp = true;
+      await tester.tap(find.text('تعديل').last);
+      await tester.pumpAndSettle();
+      expect(workspace().editingInvoiceId, 60);
+      expect(ApiClient.offline.value, isFalse);
     },
   );
 
@@ -836,7 +948,7 @@ void main() {
       expect(find.textContaining('فاتورة محفوظة A1-59'), findsOneWidget);
       workspace().actions['فاتورة جديدة']!();
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('pos-viewed-invoice')), findsNothing);
+      expect(find.byKey(const Key('pos-viewing-pill')), findsNothing);
       workspace().actions['الفاتورة السابقة']!();
       await tester.pumpAndSettle();
       expect(requests.last.queryParameters.containsKey('before'), isFalse);
@@ -1444,6 +1556,56 @@ void main() {
   );
 
   testDesktopWidgets(
+    'a card sale is saved by card and the next invoice starts as cash',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await ApiClient.saveSession(
+        token: 'cached-token',
+        session: {'user': user},
+      );
+      Map<String, dynamic>? sent;
+      mockServer(
+        lineContract: true,
+        onSale: (body) async {
+          sent = body;
+          return response({
+            'order': {'id': 91, 'invoice_number': 'A1-91', 'total': 10},
+          }, 201);
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      workspace().onPayment('card');
+      await tester.pumpAndSettle();
+      expect(workspace().paymentMethod, 'card');
+      workspace().onCheckout();
+      await tester.pumpAndSettle();
+      expect(sent?['payment_method'], 'card');
+      expect(workspace().cart, isEmpty);
+      // The card was for that sale only.
+      expect(workspace().paymentMethod, 'cash');
+      // «فاتورة جديدة» also starts as cash.
+      workspace().onPayment('bank_transfer');
+      await tester.pumpAndSettle();
+      workspace().actions['فاتورة جديدة']!();
+      await tester.pumpAndSettle();
+      expect(workspace().paymentMethod, 'cash');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
     'reconnection automatically sends an unsent offline invoice only once',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
@@ -1760,6 +1922,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.f7);
       await tester.pumpAndSettle();
+      // «هل أنت متأكد…» opens with «نعم» focused, so Enter deletes at once.
+      expect(find.byKey(const Key('pos-remove-line-confirm')), findsOneWidget);
+      expect(workspace().cart, hasLength(2));
+      expect(Focus.of(tester.element(find.text('نعم'))).hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
       expect(workspace().cart, [second]);
       EditableText cell(int row) => tester.widget<EditableText>(
         find.descendant(
@@ -1768,7 +1936,19 @@ void main() {
         ),
       );
       expect(cell(0).focusNode.hasFocus, isTrue);
+      // The arrow key moves to «لا», and Enter then keeps the line.
       await tester.sendKeyEvent(LogicalKeyboardKey.f7);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-remove-line-confirm')), findsNothing);
+      expect(workspace().cart, [second]);
+      expect(cell(0).focusNode.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f7);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(workspace().cart, isEmpty);
       expect(workspace().barcodeFocus.hasFocus, isTrue);
@@ -1934,16 +2114,14 @@ void main() {
       await tester.tap(find.text('لا'));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, 'بحث عن صنف موجود'),
+        find.byKey(const Key('missing-barcode-search')),
         'قهوة',
       );
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(Dialog),
-          matching: find.widgetWithText(ListTile, 'قهوة'),
-        ),
-      );
+      final card = find.byKey(const ValueKey('missing-barcode-product-1'));
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
       await tester.pumpAndSettle();
       expect(linked, isTrue);
       expect(find.byType(Dialog), findsNothing);
@@ -2369,6 +2547,37 @@ void main() {
       expect(find.byKey(const Key('product-edit-dialog')), findsNothing);
       expect(find.text('تم تحديث بيانات المنتج: قهوة عربية'), findsOneWidget);
       expect(catalogReads, greaterThan(readsBefore));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'the blue pen on a cart line opens «تعديل المنتج» directly, as on the web',
+    (tester) async {
+      tester.view.physicalSize = const Size(1600, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer();
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      final pen = find.byKey(const ValueKey('pos-edit-line-icon-0'));
+      expect(
+        find.descendant(of: pen, matching: find.byIcon(Icons.edit_square)),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('تعديل الصنف أو إضافة باركود'), findsOneWidget);
+      await tester.tap(pen);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('product-edit-dialog')), findsOneWidget);
+      // The quantity and price window stays one click away on «الأسعار».
+      expect(find.byKey(const ValueKey('pos-edit-line-0')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

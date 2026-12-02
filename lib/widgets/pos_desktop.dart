@@ -239,6 +239,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
 
   Widget _webPill(
     String label, {
+    Key? key,
     String? icon,
     bool dot = false,
     Color background = _Web.slate50,
@@ -246,6 +247,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
     Color foreground = _Web.slate600,
     FontWeight weight = FontWeight.w700,
   }) => Container(
+    key: key,
     height: 29,
     padding: const EdgeInsets.symmetric(horizontal: 12),
     decoration: BoxDecoration(
@@ -490,18 +492,30 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _webPill(
-                          widget.editingInvoiceId != null
-                              ? 'تعديل فاتورة #${widget.editingInvoiceId}'
-                              : hasLines
-                              ? 'فاتورة قيد الإدخال'
-                              : 'فاتورة جديدة جاهزة',
-                          dot: true,
-                          background: _Web.emerald50,
-                          border: _Web.emerald200,
-                          foreground: _Web.emerald700,
-                          weight: FontWeight.w900,
-                        ),
+                        if (widget.viewingInvoiceNumber != null)
+                          // As on the web: a saved invoice is read-only until «تعديل» (F3).
+                          _webPill(
+                            'عرض فاتورة محفوظة — للقراءة فقط',
+                            key: const Key('pos-viewing-pill'),
+                            dot: true,
+                            background: _Web.amber50,
+                            border: _Web.amber200,
+                            foreground: _Web.amber700,
+                            weight: FontWeight.w900,
+                          )
+                        else
+                          _webPill(
+                            widget.editingInvoiceId != null
+                                ? 'تعديل فاتورة #${widget.editingInvoiceId}'
+                                : hasLines
+                                ? 'فاتورة قيد الإدخال'
+                                : 'فاتورة جديدة جاهزة',
+                            dot: true,
+                            background: _Web.emerald50,
+                            border: _Web.emerald200,
+                            foreground: _Web.emerald700,
+                            weight: FontWeight.w900,
+                          ),
                         if (widget.returnMode) ...[
                           gap,
                           _webPill(
@@ -579,7 +593,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                 ),
                 for (final button in [
                   _webButton(
-                    'حفظ',
+                    widget.viewingInvoiceNumber != null ? 'تعديل' : 'حفظ',
                     onTap: ready ? widget.actions['حفظ'] : null,
                     shortcut: 'F3',
                     height: 45,
@@ -1740,6 +1754,48 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                     ),
                   ),
                 ),
+                if (widget.viewingInvoiceSummary != null) ...[
+                  // Which saved invoice is open, beside the lines it shows.
+                  Flexible(
+                    flex: 2,
+                    child: Container(
+                      key: const Key('pos-viewed-invoice-note'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _Web.amber50,
+                        border: Border.all(color: _Web.amber200, width: .8),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.lock_outline,
+                            size: 15,
+                            color: _Web.amber700,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'فاتورة محفوظة ${widget.viewingInvoiceSummary} · «تعديل» (F3) للتعديل',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: _Web.text(
+                                11,
+                                weight: FontWeight.w900,
+                                color: _Web.amber700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
                 SizedBox(
                   height: 28,
                   child: FittedBox(
@@ -2027,23 +2083,25 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   ),
                 ),
               ),
-        // Web: an edit pen above the red ×; both act on the local cart, so they work offline.
+        // Web: a blue pen above the red × that opens «تعديل المنتج» (data and barcode);
+        // the line's quantity and price stay in «الأسعار» beside the name.
         Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (widget.onEditLine != null)
+            if ((widget.onEditProduct ?? widget.onEditLine) != null)
               InkWell(
                 key: ValueKey('pos-edit-line-icon-$index'),
-                onTap: () => widget.onEditLine!(index),
+                onTap: () =>
+                    (widget.onEditProduct ?? widget.onEditLine)!(index),
                 borderRadius: BorderRadius.circular(8),
                 child: const Tooltip(
-                  message: 'تعديل الصنف',
+                  message: 'تعديل الصنف أو إضافة باركود',
                   child: Padding(
                     padding: EdgeInsets.all(4),
                     child: Icon(
-                      Icons.edit_note_outlined,
-                      size: 20,
-                      color: _Web.slate400,
+                      Icons.edit_square,
+                      size: 18,
+                      color: Color(0xFF4F46E5),
                     ),
                   ),
                 ),

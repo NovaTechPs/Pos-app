@@ -856,10 +856,24 @@ void main() {
       expect(find.text('ملاحظات: تسليم بعد الظهر'), findsOneWidget);
       await tester.enterText(paid, '10');
       await tester.pumpAndSettle();
+      // Paid by card for this invoice only.
+      await tester.ensureVisible(method.last);
+      await tester.tap(method.last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('بطاقة').last);
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('حفظ الفاتورة'));
       await tester.tap(find.text('حفظ الفاتورة'));
       await tester.pumpAndSettle();
       expect(submitted?['notes'], 'تسليم بعد الظهر');
+      expect(submitted?['payment_method'], 'card');
+      // The next invoice starts as cash again.
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(method.last)
+            .initialValue,
+        'cash',
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();

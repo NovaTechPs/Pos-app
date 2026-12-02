@@ -125,7 +125,10 @@ void main() {
                     onCustomer: (_) {},
                     onAdd: (_) => true,
                     onQuantity: (_, _) {},
-                    onRemove: removed.add,
+                    onRemove: (index) async {
+                      removed.add(index);
+                      return true;
+                    },
                     onEditLine: edited.add,
                     onDiscount: (_) {},
                     onPayment: (_) {},

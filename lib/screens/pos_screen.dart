@@ -228,6 +228,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
 
   bool _shortcutRunning = false;
 
+  /// True while an online-only action asks the server whether it is reachable.
+  bool _checkingServer = false;
+
   int get _branchId =>
       int.tryParse(widget.user['branch_id']?.toString() ?? '') ?? 0;
 
@@ -485,10 +488,8 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           ApiClient.sessionExpired.value) {
         return;
       }
-      if (!_networkAvailable) {
-        _scheduleLoadRetry();
-        return;
-      }
+      // Retried even when the system reports no network, which can be wrong; the
+      // growing delay keeps a real outage cheap.
       // Resume with resources already downloaded, instead of downloading them again.
       unawaited(_loadData(preferCache: true));
     });
@@ -606,10 +607,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
             focused == _keyboardFocusNode)) {
       _barcodeFocusNode.requestFocus();
     }
-    if (!mounted || !_networkAvailable || ApiClient.sessionExpired.value) {
-      return;
-    }
-    await SyncService.synchronizeAutomatically();
+    if (!mounted || ApiClient.sessionExpired.value) return;
+    if (_networkAvailable) await SyncService.synchronizeAutomatically();
+    // The system's "no network" can be wrong (some Windows adapters and VPNs), so the
+    // small offline probe still runs then; only a real server answer ends offline mode.
     if (!mounted ||
         !ApiClient.offline.value ||
         tick % 3 != 0 ||
@@ -623,8 +624,13 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     try {
       final response = await ApiClient.get(
         Uri.parse('${ApiConfig.baseUrl}/shifts/active?branch_id=$_branchId'),
+        timeout: const Duration(seconds: 8),
       );
-      if (mounted && token == ApiClient.token && response.statusCode == 200) {
+      if (mounted &&
+          token == ApiClient.token &&
+          response.statusCode == 200 &&
+          response.headers['x-wasla-offline'] != 'true') {
+        _networkAvailable = true;
         await _refreshInBackground();
       }
     } catch (_) {
@@ -1799,20 +1805,12 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
 
   void _updateQuantity(int index, int delta) {
     if (_refuseWhileViewing()) return;
-    setState(() {
-      _cart[index]['quantity'] += delta;
-      if (_cart[index]['quantity'] <= 0) {
-        _cart.removeAt(index);
-        PosSounds.removed();
-      }
-      if (_cart.isEmpty) {
-        _discountPercent = null;
-        _discount = 0;
-        _deliveryFee = 0;
-        _deliveryDetails = null;
-        _discountValid = true;
-      }
-    });
+    // Taking the quantity to zero deletes the line, so it asks first like ✕ and F7.
+    if ((SaleData.number(_cart[index]['quantity']) ?? 0) + delta <= 0) {
+      unawaited(_removeItem(index));
+      return;
+    }
+    setState(() => _cart[index]['quantity'] += delta);
     _restoreBarcodeFocus();
   }
 
@@ -1848,6 +1846,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       PosSounds.removed();
       setState(() {
         _cart.clear();
+        _paymentMethod = 'cash';
         _invoiceNotes = '';
         _recipientName = '';
         _discountPercent = null;
@@ -1863,8 +1862,33 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     _restoreBarcodeFocus();
   }
 
-  void _removeItem(int index) {
-    if (_refuseWhileViewing()) return;
+  bool _confirmingRemoval = false;
+
+  /// «هل أنت متأكد أنك تريد حذف الصنف؟» with «نعم» focused, so Enter deletes at once;
+  /// the arrow keys move to «لا» and Enter then keeps the line.
+  Future<bool> _confirmRemoveLine(Map line) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => _RemoveLineDialog(name: '${line['name'] ?? 'الصنف'}'),
+      ) ??
+      false;
+
+  /// Removes a cart line after the cashier confirms; true when it was removed.
+  Future<bool> _removeItem(int index) async {
+    if (_refuseWhileViewing() || _confirmingRemoval) return false;
+    if (index < 0 || index >= _cart.length) return false;
+    final line = _cart[index];
+    _confirmingRemoval = true;
+    final confirmed = await _confirmRemoveLine(line);
+    _confirmingRemoval = false;
+    if (!mounted) return false;
+    // The cart may have changed while the question was open.
+    final current = _cart.indexWhere((item) => identical(item, line));
+    if (!confirmed || current < 0) {
+      _restoreBarcodeFocus();
+      return false;
+    }
+    index = current;
     PosSounds.removed();
     setState(() {
       _cart.removeAt(index);
@@ -1877,6 +1901,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       }
     });
     _restoreBarcodeFocus();
+    return true;
   }
 
   double get _subtotal =>
@@ -2239,7 +2264,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       _viewingInvoice?['editable_in_pos'] != false &&
       (_viewingInvoice?['type'] == null || _viewingInvoice?['type'] == 'pos');
 
-  void _unlockViewedInvoice() {
+  Future<void> _unlockViewedInvoice() async {
     final order = _viewingInvoice;
     if (order == null) return;
     if (!_viewedInvoiceEditable) {
@@ -2249,10 +2274,14 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       );
       return;
     }
-    if (ApiClient.offline.value) {
-      _showMessage('اتصل بالخادم لتعديل فاتورة محفوظة.', isError: true);
+    if (ApiClient.offline.value && !await ApiClient.reachServer(_branchId)) {
+      if (mounted) {
+        _showMessage('اتصل بالخادم لتعديل فاتورة محفوظة.', isError: true);
+      }
       return;
     }
+    // Another invoice may have been opened while the server was being checked.
+    if (!mounted || !identical(_viewingInvoice, order)) return;
     setState(() {
       _editingInvoiceId = SaleData.id(order['id']);
       _viewingInvoice = null;
@@ -2268,6 +2297,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       _cart.clear();
       _editingInvoiceId = null;
       _selectedCustomerId = null;
+      _paymentMethod = 'cash';
       _invoiceNotes = '';
       _recipientName = '';
       _discountPercent = null;
@@ -2316,14 +2346,19 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget _viewedInvoiceBar() {
-    final order = _viewingInvoice!;
+  /// «A2-729 — زبون عام — 2026/12/01 20:26» for the invoice being viewed.
+  String _viewedInvoiceSummary(Map order) {
     final created = DateTime.tryParse('${order['created_at']}')?.toLocal();
     final when = created == null
         ? ''
         : '${created.year}/${created.month.toString().padLeft(2, '0')}/${created.day.toString().padLeft(2, '0')} ${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}';
     final customer =
         order['party']?['name'] ?? order['customer_name'] ?? 'زبون عام';
+    return '${order['invoice_number'] ?? ''} — $customer${when.isEmpty ? '' : ' — $when'}';
+  }
+
+  Widget _viewedInvoiceBar() {
+    final order = _viewingInvoice!;
     return Material(
       key: const Key('pos-viewed-invoice'),
       color: const Color(0xFFFEF3C7),
@@ -2336,7 +2371,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           children: [
             const Icon(Icons.lock_outline, color: Color(0xFF92400E)),
             Text(
-              'فاتورة محفوظة ${order['invoice_number'] ?? ''} — $customer${when.isEmpty ? '' : ' — $when'}',
+              'فاتورة محفوظة ${_viewedInvoiceSummary(order)}',
               style: const TextStyle(
                 fontWeight: FontWeight.bold,
                 color: Color(0xFF78350F),
@@ -2667,14 +2702,32 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     });
   }
 
+  /// The line pen, as on the web POS: «تعديل المنتج» for that line's product straight away.
+  Future<void> _editLineProduct(int index) async {
+    if (_refuseWhileViewing()) return;
+    if (_isCheckingOut || _isRepricing || index >= _cart.length) return;
+    final productId = SaleData.id(_cart[index]['product_id']);
+    if (productId == null) return;
+    if (_editingInvoiceId != null) {
+      _showMessage(
+        'احفظ تعديل الفاتورة أولاً، ثم عدّل بيانات المنتج.',
+        isError: true,
+      );
+      return;
+    }
+    await _editProduct(productId);
+  }
+
   /// The web «تعديل المنتج» window. The product's prices change for coming sales;
   /// lines already in this invoice keep the price they were added with.
   Future<void> _editProduct(int productId) async {
-    if (ApiClient.offline.value) {
+    if (ApiClient.offline.value && !await ApiClient.reachServer(_branchId)) {
+      if (!mounted) return;
       _showMessage('تعديل المنتج يتطلب الاتصال بالخادم.', isError: true);
       _restoreBarcodeFocus();
       return;
     }
+    if (!mounted) return;
     final saved = await showProductEditDialog(
       context,
       productId: productId,
@@ -2712,10 +2765,19 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   Future<void> _checkout({bool printReceipt = false}) async {
     // A viewed invoice is already saved: «حفظ وطباعة» / F6 just prints it.
     if (printReceipt && _viewingInvoice != null) return _printViewedInvoice();
-    if (_refuseWhileViewing()) return;
+    // As on the web, «حفظ» (F3) on a saved invoice is «تعديل»: it unlocks it for editing.
+    if (_viewingInvoice != null) return _unlockViewedInvoice();
     if (_editingInvoiceId != null && ApiClient.offline.value) {
-      _showMessage('اتصل بالخادم لحفظ تعديل فاتورة سابقة.', isError: true);
-      return;
+      // A second press while the server is being checked does nothing.
+      if (_checkingServer) return;
+      _checkingServer = true;
+      final reached = await ApiClient.reachServer(_branchId);
+      _checkingServer = false;
+      if (!mounted) return;
+      if (!reached) {
+        _showMessage('اتصل بالخادم لحفظ تعديل فاتورة سابقة.', isError: true);
+        return;
+      }
     }
     // A return pays money out; its amount is set in the return window.
     if (!_returnMode && !_tenderValid) {
@@ -2898,6 +2960,8 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           _barcodeController.clear();
           // «السابقة» starts again from the newest invoice, this sale included.
           _viewedInvoice = null;
+          // A card or transfer was for this sale only; the next one starts as cash.
+          _paymentMethod = 'cash';
           // As on the web, the next invoice is a sale again.
           _returnMode = false;
         });
@@ -2988,6 +3052,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       _searchQuery = '';
       // «السابقة» starts again from the newest invoice.
       _viewedInvoice = null;
+      _paymentMethod = 'cash';
       _editingInvoiceId = null;
       _activeHeldOrderId = null;
       _localHeldId = null;
@@ -3171,7 +3236,6 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                         absorbing: review,
                         child: Column(
                           children: [
-                            if (_viewingInvoice != null) _viewedInvoiceBar(),
                             Expanded(
                               child: PosWorkspace(
                                 embedded: PosShell.contains(context),
@@ -3192,6 +3256,15 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                 categories: _categories,
                                 customers: _customers,
                                 cart: _cart,
+                                viewedInvoiceBar: _viewingInvoice == null
+                                    ? null
+                                    : _viewedInvoiceBar(),
+                                viewingInvoiceNumber: _viewingInvoice == null
+                                    ? null
+                                    : '${_viewingInvoice!['invoice_number'] ?? _viewingInvoice!['id']}',
+                                viewingInvoiceSummary: _viewingInvoice == null
+                                    ? null
+                                    : _viewedInvoiceSummary(_viewingInvoice!),
                                 barcodeController: _barcodeController,
                                 barcodeFocus: _barcodeFocusNode,
                                 catalogFocus: _catalogFocusNode,
@@ -3231,6 +3304,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                 onMobileAdd: _addMobileProduct,
                                 onQuantity: _updateQuantity,
                                 onEditLine: _editLine,
+                                onEditProduct: _editLineProduct,
                                 onLineValue: _setLineValue,
                                 onRemove: _removeItem,
                                 onDiscount: (discount) => setState(() {
@@ -3406,4 +3480,62 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+/// «حذف صنف»: «نعم» is focused so Enter deletes; any arrow key moves between «نعم» and
+/// «لا», and Enter presses the one in focus. Esc or a tap outside keeps the line.
+class _RemoveLineDialog extends StatefulWidget {
+  const _RemoveLineDialog({required this.name});
+  final String name;
+
+  @override
+  State<_RemoveLineDialog> createState() => _RemoveLineDialogState();
+}
+
+class _RemoveLineDialogState extends State<_RemoveLineDialog> {
+  final _yes = FocusNode(debugLabel: 'remove-line-yes');
+  final _no = FocusNode(debugLabel: 'remove-line-no');
+
+  @override
+  void dispose() {
+    _yes.dispose();
+    _no.dispose();
+    super.dispose();
+  }
+
+  void _switch() => (_yes.hasFocus ? _no : _yes).requestFocus();
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      for (final key in [
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.arrowRight,
+        LogicalKeyboardKey.arrowUp,
+        LogicalKeyboardKey.arrowDown,
+      ])
+        SingleActivator(key): _switch,
+    },
+    child: AlertDialog(
+      key: const Key('pos-remove-line-confirm'),
+      title: const Text('حذف صنف'),
+      content: Text('هل أنت متأكد أنك تريد حذف «${widget.name}» من الفاتورة؟'),
+      actions: [
+        FilledButton(
+          key: const Key('pos-remove-line-yes'),
+          focusNode: _yes,
+          autofocus: true,
+          style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('نعم'),
+        ),
+        OutlinedButton(
+          key: const Key('pos-remove-line-no'),
+          focusNode: _no,
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('لا'),
+        ),
+      ],
+    ),
+  );
 }

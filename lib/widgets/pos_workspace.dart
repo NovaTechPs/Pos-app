@@ -58,6 +58,9 @@ class PosWorkspace extends StatefulWidget {
     required this.onHeld,
     required this.onClear,
     required this.actions,
+    this.viewedInvoiceBar,
+    this.viewingInvoiceNumber,
+    this.viewingInvoiceSummary,
     this.embedded = false,
     this.mergeSimilar = true,
     this.onMergeSimilar,
@@ -68,6 +71,7 @@ class PosWorkspace extends StatefulWidget {
     this.onProducts,
     this.catalogFocus,
     this.onEditLine,
+    this.onEditProduct,
     this.deliveryFee = 0,
     this.editingInvoiceId,
     this.notice,
@@ -105,6 +109,16 @@ class PosWorkspace extends StatefulWidget {
   final double subtotal, discount, tax, total;
   final double deliveryFee;
   final int? editingInvoiceId;
+
+  /// The saved-invoice bar for phones. The desktop toolbar already has its buttons, so it
+  /// shows [viewingInvoiceNumber] in the status pill and turns «حفظ» into «تعديل» instead.
+  final Widget? viewedInvoiceBar;
+
+  /// Number of the saved invoice being viewed (read-only), or null.
+  final String? viewingInvoiceNumber;
+
+  /// «A2-729 — زبون عام — 2026/12/01 20:26» for the note above the desktop invoice lines.
+  final String? viewingInvoiceSummary;
   final String paymentMethod, cashier;
   final bool busy, repricing;
   final bool embedded, mergeSimilar;
@@ -116,8 +130,13 @@ class PosWorkspace extends StatefulWidget {
   final bool Function(Map<String, dynamic>) onAdd;
   final Future<void> Function(Map<String, dynamic>)? onMobileAdd;
   final void Function(int, int) onQuantity;
-  final ValueChanged<int> onRemove;
+
+  /// Removes a line after the cashier confirms; completes with true when it was removed.
+  final Future<bool> Function(int) onRemove;
   final ValueChanged<int>? onEditLine;
+
+  /// The desktop line pen, as on the web: opens «تعديل المنتج» for that line's product.
+  final ValueChanged<int>? onEditProduct;
   final ValueChanged<double> onDiscount;
   final ValueChanged<bool>? onDiscountValidity, onTenderValidity;
   final VoidCallback onScan, onCheckout, onHold, onHeld, onClear;
@@ -208,13 +227,19 @@ class _PosWorkspaceState extends State<PosWorkspace> {
         row >= widget.cart.length) {
       return KeyEventResult.handled;
     }
-    widget.onRemove(row);
-    // After the screen's own barcode-focus restore, which is also post-frame.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.cart.isEmpty) return;
-      final next = row < widget.cart.length ? row : widget.cart.length - 1;
-      _cartKeyboard.focus(next, col);
-    });
+    unawaited(() async {
+      // «لا» keeps the line and leaves the cashier on the same cell.
+      final removed = await widget.onRemove(row);
+      if (!mounted) return;
+      // After the screen's own barcode-focus restore, which is also post-frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.cart.isEmpty) return;
+        final next = removed
+            ? (row < widget.cart.length ? row : widget.cart.length - 1)
+            : row.clamp(0, widget.cart.length - 1);
+        _cartKeyboard.focus(next, col);
+      });
+    }());
     return KeyEventResult.handled;
   }
 
@@ -237,7 +262,12 @@ class _PosWorkspaceState extends State<PosWorkspace> {
     if (widget.busy || widget.repricing || !widget.onAdd(product)) return;
     _catalogSearchDebounce?.cancel();
     _catalogSearch.clear();
-    setState(() => _catalogQuery = '');
+    // The price searched for clears with the name, so the next search starts empty.
+    _priceFilter.clear();
+    setState(() {
+      _catalogQuery = '';
+      _priceQuery = null;
+    });
     if (widget.selectedCategoryId != null) widget.onCategory(null);
     widget.barcodeFocus.requestFocus();
   }
@@ -922,6 +952,7 @@ class _PosWorkspaceState extends State<PosWorkspace> {
           children: [
             if (widget.busy || widget.repricing)
               const LinearProgressIndicator(),
+            ?widget.viewedInvoiceBar,
             if (!keyboardOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),

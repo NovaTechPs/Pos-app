@@ -508,6 +508,8 @@ class _WholesaleScreenState extends State<WholesaleScreen>
       _discountController.text = '0';
       _discountType = 'fixed';
       _paidController.text = '0';
+      // A card or transfer was for that invoice only; the next one starts as cash.
+      _paymentMethod = 'cash';
       _notesController.clear();
     });
     _persist();

@@ -136,6 +136,32 @@ class ApiClient {
     ]);
   }
 
+  /// True when the server answers right now. Online-only actions ask this instead of
+  /// trusting [offline], which can stay on after a cached start or a wrong "no network"
+  /// report from the system; a real answer also turns [offline] off.
+  static Future<bool> reachServer([Object? branchId]) async {
+    final branch = branchId ?? user?['branch_id'];
+    try {
+      final response = await get(
+        Uri.parse('${ApiConfig.baseUrl}/shifts/active').replace(
+          queryParameters: {if (branch != null) 'branch_id': '$branch'},
+        ),
+        timeout: const Duration(seconds: 5),
+      );
+      final reached =
+          response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          response.headers['x-wasla-offline'] != 'true';
+      if (reached) {
+        offline.value = false;
+        cachedAt.value = null;
+      }
+      return reached;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<http.Response> get(
     Uri uri, {
     Map<String, String>? headers,
