@@ -138,105 +138,57 @@ class _WholesaleCartLineState extends State<WholesaleCartLine> {
           ],
         ),
         const SizedBox(height: 8),
+        // One row: price, quantity stepper and the line total side by side.
         Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            SizedBox(
-              width: 156,
-              child: Column(
-                children: [
-                  TextField(
-                    key: ValueKey('wholesale-price-${widget.id}'),
-                    controller: _price,
-                    enabled: widget.enabled,
-                    textAlign: TextAlign.center,
-                    textDirection: TextDirection.ltr,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onTap: () {
-                      _price.selection = TextSelection(
-                        baseOffset: 0,
-                        extentOffset: _price.text.length,
-                      );
-                    },
-                    decoration: InputDecoration(
-                      labelText: 'السعر',
-                      errorText: widget.enabled ? _priceError : null,
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    onChanged: (_) => _change(),
-                  ),
-                  const SizedBox(height: 8),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          tooltip: 'زيادة الكمية',
-                          onPressed: widget.enabled ? () => _step(1) : null,
-                          icon: const Icon(Icons.add, size: 19),
-                        ),
-                        Expanded(
-                          child: TextField(
-                            key: ValueKey('wholesale-quantity-${widget.id}'),
-                            controller: _quantity,
-                            enabled: widget.enabled,
-                            textAlign: TextAlign.center,
-                            textDirection: TextDirection.ltr,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding: EdgeInsets.symmetric(
-                                vertical: 12,
-                              ),
-                            ),
-                            onChanged: (_) => _change(),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'تقليل الكمية',
-                          onPressed: widget.enabled ? () => _step(-1) : null,
-                          icon: const Icon(Icons.remove, size: 19),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (widget.enabled && _quantityError != null)
-                    Text(
-                      _quantityError!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                        fontSize: 12,
-                      ),
-                    ),
-                ],
+            Expanded(
+              flex: 10,
+              child: TextField(
+                key: ValueKey('wholesale-price-${widget.id}'),
+                controller: _price,
+                enabled: widget.enabled,
+                textAlign: TextAlign.center,
+                textDirection: TextDirection.ltr,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                onTap: () {
+                  _price.selection = TextSelection(
+                    baseOffset: 0,
+                    extentOffset: _price.text.length,
+                  );
+                },
+                decoration: InputDecoration(
+                  labelText: 'السعر',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                  errorText: widget.enabled && _priceError != null ? '' : null,
+                  errorStyle: const TextStyle(height: 0, fontSize: 0),
+                ),
+                onChanged: (_) => _change(),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 6),
+            Expanded(flex: 13, child: _quantityStepper(context)),
+            const SizedBox(width: 6),
             Expanded(
+              flex: 9,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    '${_format(widget.quantity)} × ${widget.price.toStringAsFixed(2)}',
-                    textDirection: TextDirection.ltr,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  Text(
-                    (widget.quantity * widget.price).toStringAsFixed(2),
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
+                  Text('المجموع', style: Theme.of(context).textTheme.bodySmall),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Text(
+                      (widget.quantity * widget.price).toStringAsFixed(2),
+                      key: ValueKey('wholesale-line-total-${widget.id}'),
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ],
@@ -244,7 +196,64 @@ class _WholesaleCartLineState extends State<WholesaleCartLine> {
             ),
           ],
         ),
+        if (widget.enabled && (_priceError ?? _quantityError) != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              [_priceError, _quantityError].whereType<String>().join(' · '),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                fontSize: 12,
+              ),
+            ),
+          ),
       ],
     ),
   );
+
+  Widget _quantityStepper(BuildContext context) {
+    final error = widget.enabled && _quantityError != null;
+    Widget step(IconData icon, String tooltip, int delta) => IconButton(
+      tooltip: tooltip,
+      onPressed: widget.enabled ? () => _step(delta) : null,
+      icon: Icon(icon, size: 18),
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 44),
+    );
+    return Container(
+      height: 48,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+        border: error
+            ? Border.all(color: Theme.of(context).colorScheme.error)
+            : null,
+      ),
+      child: Row(
+        children: [
+          step(Icons.add, 'زيادة الكمية', 1),
+          Expanded(
+            child: TextField(
+              key: ValueKey('wholesale-quantity-${widget.id}'),
+              controller: _quantity,
+              enabled: widget.enabled,
+              textAlign: TextAlign.center,
+              textDirection: TextDirection.ltr,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(vertical: 12),
+              ),
+              onChanged: (_) => _change(),
+            ),
+          ),
+          step(Icons.remove, 'تقليل الكمية', -1),
+        ],
+      ),
+    );
+  }
 }
