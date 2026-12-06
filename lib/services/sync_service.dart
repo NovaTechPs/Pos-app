@@ -14,6 +14,11 @@ class SyncService {
   static final revision = ValueNotifier<int>(0);
   static bool _checkoutActive = false;
   static bool _automaticActive = false;
+
+  /// The session whose refused invoices were already sent again in this app run.
+  static String? _retriedRejectedFor;
+  @visibleForTesting
+  static void resetRejectedRetry() => _retriedRejectedFor = null;
   static final lastError = ValueNotifier<String?>(null);
   static String? _errorToken;
   static String? get currentError =>
@@ -30,6 +35,18 @@ class SyncService {
     _automaticActive = true;
     final token = ApiClient.token;
     try {
+      // Once per app run, invoices the server refused are sent again: a refusal may
+      // come from a rule the server has since dropped (an updated server accepts offline
+      // sales at their own prices). The operation ID makes a resend safe.
+      if (_retriedRejectedFor != token) {
+        _retriedRejectedFor = token;
+        for (final record in await pendingRecords()) {
+          final uuid = record['payload']?['operation_uuid'];
+          if (record['status'] == 'rejected' && uuid is String) {
+            await retryRejected(uuid);
+          }
+        }
+      }
       final pending = await pendingRecords();
       if (token != ApiClient.token || busy.value || _checkoutActive) return;
       if (pending.any(
@@ -179,8 +196,13 @@ class SyncService {
             ...record,
             'status': rejected ? 'rejected' : 'uncertain',
             'message': message,
+            if (rejected)
+              'rejected_at': DateTime.now().toUtc().toIso8601String(),
           });
           lastError.value = message;
+          // One invoice the server refused must not hold back the others behind it;
+          // an unclear answer (server error) stops here and is checked again later.
+          if (rejected) continue;
           break;
         }
       }

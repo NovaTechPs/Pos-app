@@ -350,6 +350,61 @@ void main() {
     expect(record['status'], 'rejected');
     expect(record['message'], 'الكمية غير متوفرة');
   });
+
+  test('a refused offline sale does not hold back the others and is sent again on the next run', () async {
+    noNetwork();
+    for (final note in ['first', 'second', 'third']) {
+      final saved =
+          await CheckoutService(
+            scope: 'queue-$note',
+            offlineEndpoint: 'pos/orders',
+            requireOfflineShift: false,
+          ).checkout(
+            payload: {...invoice, 'notes': note},
+            receiptItems: const [],
+            cashierName: 'كاشير',
+          );
+      expect(saved['queued'], isTrue);
+    }
+    // Back online: the server refuses the first (a rule since dropped) and saves the others.
+    var refuseFirst = true;
+    final saved = <String>[];
+    var id = 100;
+    ApiClient.client = MockClient((request) async {
+      if (request.method != 'POST') return json({'theme': 'blue'});
+      final body = Map<String, dynamic>.from(jsonDecode(request.body));
+      if (refuseFirst && body['notes'] == 'first') {
+        return json({'message': 'ليس لديك صلاحية تغيير سعر قهوة.'}, 422);
+      }
+      saved.add('${body['notes']}');
+      return json({
+        'order': {'id': ++id, 'invoice_number': 'A1-$id'},
+      }, 201);
+    });
+    ApiClient.offline.value = false;
+    await SyncService.synchronize();
+    final records = await ApiClient.offlineStore!.operations();
+    final byNote = {
+      for (final record in records)
+        '${record['payload']['notes']}': '${record['status']}',
+    };
+    expect(byNote, {
+      'first': 'rejected',
+      'second': 'confirmed',
+      'third': 'confirmed',
+    });
+    expect(saved, ['second', 'third']);
+
+    // The app starts again after the server update: the refused sale is sent once more.
+    refuseFirst = false;
+    SyncService.resetRejectedRetry();
+    await SyncService.synchronizeAutomatically();
+    final first = (await ApiClient.offlineStore!.operations()).firstWhere(
+      (record) => record['payload']['notes'] == 'first',
+    );
+    expect(first['status'], 'confirmed');
+    expect(saved, ['second', 'third', 'first']);
+  });
 }
 
 class _FakeNetwork implements NetworkStatusSource {
