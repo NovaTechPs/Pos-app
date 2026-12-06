@@ -18,6 +18,7 @@ import 'customer_visits_screen.dart';
 import 'invoice_status_screen.dart';
 import 'wholesale_receipt_screen.dart';
 import 'sync_screen.dart';
+import 'update_screen.dart';
 import 'printer_settings_screen.dart';
 import 'reports_screen.dart';
 import 'barcode_labels_screen.dart';
@@ -142,6 +143,7 @@ class _PosShellState extends State<PosShell> {
           'سند قبض مستقل': WholesaleReceiptScreen(user: widget.user),
           'حالة الفواتير': const InvoiceStatusScreen(),
           'التقارير': ReportsScreen(user: widget.user),
+          _updates: const UpdateScreen(),
         }
       : {
           'نقطة البيع': PosScreen(user: widget.user),
@@ -168,7 +170,10 @@ class _PosShellState extends State<PosShell> {
               user: widget.user,
               initialProfile: ApiClient.session ?? {},
             ),
+          _updates: const UpdateScreen(),
         };
+
+  static const _updates = 'التحديثات';
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -187,16 +192,22 @@ class _PosShellState extends State<PosShell> {
                   textDirection: TextDirection.ltr,
                   children: [
                     PopupMenuButton<String>(
-                      onSelected: (value) => value == 'logout'
-                          ? LogoutButton.logout(context)
-                          : open(
-                              'لوحة التحكم',
-                              DashboardScreen(user: widget.user),
-                            ),
+                      onSelected: (value) => switch (value) {
+                        'logout' => LogoutButton.logout(context),
+                        _updates => open(_updates, const UpdateScreen()),
+                        _ => open(
+                          'لوحة التحكم',
+                          DashboardScreen(user: widget.user),
+                        ),
+                      },
                       itemBuilder: (_) => [
                         const PopupMenuItem(
                           value: 'dashboard',
                           child: Text('لوحة التحكم'),
+                        ),
+                        const PopupMenuItem(
+                          value: _updates,
+                          child: Text(_updates),
                         ),
                         const PopupMenuItem(
                           value: 'logout',
@@ -635,6 +646,7 @@ class _PosShellState extends State<PosShell> {
       [
         ('المزامنة والفواتير المحلية', Icons.sync),
         ('إعدادات الطابعات', Icons.print_outlined),
+        (_updates, Icons.system_update_alt),
       ],
     ),
   ];

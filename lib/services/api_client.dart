@@ -272,6 +272,13 @@ class ApiClient {
     }
   }
 
+  /// A large file (an app update), read as it arrives instead of held in memory.
+  static Future<http.StreamedResponse> download(Uri uri) async {
+    final request = http.Request('GET', uri)
+      ..headers.addAll(await _headers(uri: uri));
+    return client.send(request);
+  }
+
   static Future<http.Response> post(
     Uri uri, {
     Object? body,

@@ -53,6 +53,7 @@ dependencies:
   sqflite: ^2.4.6
   sqflite_common: ^2.5.17
   sqflite_common_ffi: ^2.4.7
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:
