@@ -1,0 +1,125 @@
+# Builds the Windows and Android apps when the version in pubspec.yaml changes on main and
+# publishes them as a GitHub release. The shop's server reads the newest release, so devices
+# see the update on their «التحديثات» page without anyone uploading files.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [pubspec.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.47.7
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      build: ${{ steps.read.outputs.build }}
+      tag: ${{ steps.read.outputs.tag }}
+      exists: ${{ steps.read.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          full=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          version=${full%%+*}
+          build=${full##*+}
+          tag="v${version}-build${build}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter build windows --release
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "WaslaPOS-windows-${{ needs.version.outputs.version }}-build${{ needs.version.outputs.build }}"
+          $folder = "build\windows\x64\runner\Release"
+          foreach ($dll in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+            if (-not (Test-Path "$folder\$dll")) { Copy-Item "$env:WINDIR\System32\$dll" $folder }
+          }
+          if (-not (Test-Path "$folder\WaslaPOS.exe")) { throw 'WaslaPOS.exe is missing' }
+          Compress-Archive -Path "$folder\*" -DestinationPath "$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: WaslaPOS-windows-*.zip
+
+  android:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      # Devices only accept an update signed with the same key as the installed app.
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::Add the ANDROID_DEBUG_KEYSTORE secret; without it devices cannot install the update."
+            exit 1
+          fi
+          mkdir -p ~/.android
+          echo "$KEYSTORE" | base64 --decode > ~/.android/debug.keystore
+      - run: flutter build apk --release
+      - run: cp build/app/outputs/flutter-apk/app-release.apk "WaslaPOS-${{ needs.version.outputs.version }}-build${{ needs.version.outputs.build }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: WaslaPOS-*.apk
+
+  release:
+    needs: [version, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum WaslaPOS-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "${{ needs.version.outputs.tag }}" WaslaPOS-* SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "WaslaPOS ${{ needs.version.outputs.version }}" \
+            --notes "Windows and Android builds of WaslaPOS ${{ needs.version.outputs.version }} (build ${{ needs.version.outputs.build }})."
