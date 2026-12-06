@@ -2822,6 +2822,32 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       _showMessage('تحقق من الفرع والوردية وقيمة الفاتورة', isError: true);
       return;
     }
+    // As on the web, a sale to a customer asks «كم دفع الزبون؟»: what is not paid now goes on the
+    // customer's account. Without it the server would record the invoice as fully paid.
+    double? customerPaid;
+    if (!_returnMode && _selectedCustomerId != null) {
+      final payment = await showCustomerPaymentDialog(
+        context,
+        total: _grandTotal,
+        customerName: _customers
+            .whereType<Map>()
+            .where((c) => SaleData.id(c['id']) == _selectedCustomerId)
+            .firstOrNull?['name']
+            ?.toString(),
+      );
+      if (!mounted) return;
+      if (payment == null) {
+        _restoreBarcodeFocus();
+        return;
+      }
+      if (payment.removeCustomer) {
+        // Picked by mistake: back to a cash sale (at cash prices), then saved as usual.
+        await _reloadProductsForCustomer(null);
+        if (!mounted || _selectedCustomerId != null) return;
+        return _checkout(printReceipt: printReceipt);
+      }
+      customerPaid = payment.amount;
+    }
     // As on the web, a line priced under its cost needs `pos.sell_below_cost` and a confirmation.
     final belowCost = _returnMode
         ? const <Map<String, dynamic>>[]
@@ -2919,6 +2945,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           'total_amount': returning ? -_grandTotal : _grandTotal,
           if (_invoiceNotes.isNotEmpty) 'notes': _invoiceNotes,
           'payment_method': cashReturn?.paymentMethod ?? _paymentMethod,
+          'paid_amount': ?customerPaid,
           if (cashReturn != null) ...{
             'type': 'return',
             'is_return': true,

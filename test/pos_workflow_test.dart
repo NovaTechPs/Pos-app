@@ -1618,6 +1618,129 @@ void main() {
     },
   );
 
+  Future<List<Map<String, dynamic>>> customerSale(
+    WidgetTester tester, {
+    required Future<void> Function() answer,
+  }) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await ApiClient.saveSession(token: 'cached-token', session: {'user': user});
+    final sent = <Map<String, dynamic>>[];
+    mockServer(
+      lineContract: true,
+      onSale: (body) async {
+        sent.add(body);
+        return response({
+          'order': {'id': 92, 'invoice_number': 'A1-92', 'total': 10},
+        }, 201);
+      },
+    );
+    await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+    await tester.pumpAndSettle();
+    final workspace = tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+    workspace.onCustomer(5);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('pos-barcode-input')), '00123');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    tester.widget<PosWorkspace>(find.byType(PosWorkspace)).onCheckout();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('pos-customer-payment-dialog')),
+      findsOneWidget,
+    );
+    expect(find.text('كم دفع الزبون؟'), findsOneWidget);
+    expect(sent, isEmpty, reason: 'nothing is saved before the answer');
+    await answer();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    return sent;
+  }
+
+  testDesktopWidgets(
+    'a sale to a customer asks how much was paid; «لم يدفع» puts it all on the account',
+    (tester) async {
+      final sent = await customerSale(
+        tester,
+        answer: () async {
+          await tester.tap(find.byKey(const Key('pos-customer-paid-none')));
+          await tester.pump();
+          expect(find.textContaining('على حساب الزبون: 12.00'), findsOneWidget);
+          await tester.tap(find.byKey(const Key('pos-customer-paid-save')));
+        },
+      );
+      expect(sent.single['customer_id'], 5);
+      expect(sent.single['paid_amount'], 0);
+    },
+  );
+
+  testDesktopWidgets('a part payment typed by hand is sent as typed', (
+    tester,
+  ) async {
+    final sent = await customerSale(
+      tester,
+      answer: () async {
+        await tester.enterText(
+          find.byKey(const Key('pos-customer-paid-amount')),
+          '4',
+        );
+        await tester.pump();
+        expect(find.textContaining('على حساب الزبون: 8.00'), findsOneWidget);
+        // More than the invoice (12.00) cannot be saved.
+        await tester.enterText(
+          find.byKey(const Key('pos-customer-paid-amount')),
+          '13',
+        );
+        await tester.pump();
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.byKey(const Key('pos-customer-paid-save')),
+              )
+              .onPressed,
+          isNull,
+        );
+        await tester.enterText(
+          find.byKey(const Key('pos-customer-paid-amount')),
+          '4',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      },
+    );
+    expect(sent.single['paid_amount'], 4);
+  });
+
+  testDesktopWidgets(
+    'closing «كم دفع الزبون؟» saves nothing; removing the customer saves a cash sale',
+    (tester) async {
+      final closed = await customerSale(
+        tester,
+        answer: () => tester.tap(find.byTooltip('إغلاق')),
+      );
+      expect(closed, isEmpty);
+      expect(
+        tester.widget<PosWorkspace>(find.byType(PosWorkspace)).cart,
+        isNotEmpty,
+      );
+    },
+  );
+
+  testDesktopWidgets('removing the customer in the window saves a cash sale', (
+    tester,
+  ) async {
+    final sent = await customerSale(
+      tester,
+      answer: () => tester.tap(
+        find.byKey(const Key('pos-customer-paid-remove-customer')),
+      ),
+    );
+    expect(sent.single.containsKey('customer_id'), isFalse);
+    expect(sent.single.containsKey('paid_amount'), isFalse);
+    expect(find.byKey(const Key('pos-customer-payment-dialog')), findsNothing);
+  });
+
   testDesktopWidgets(
     'a card sale is saved by card and the next invoice starts as cash',
     (tester) async {
@@ -2701,6 +2824,32 @@ void main() {
       await confirmHold(tester);
       expect(held?['customer_id'], 6);
       expect((held?['items'] as List).single['price'], 10);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'the desktop POS removes a picked customer with the ✕ beside it',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer();
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      final clear = find.byKey(const Key('pos-customer-clear'));
+      expect(clear, findsNothing);
+      workspace().onCustomer(5);
+      await tester.pumpAndSettle();
+      expect(workspace().customerId, 5);
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(workspace().customerId, isNull);
+      expect(find.text('إضافة زبون للفاتورة'), findsOneWidget);
+      expect(clear, findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

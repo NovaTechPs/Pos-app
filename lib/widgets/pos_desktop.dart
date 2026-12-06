@@ -809,6 +809,34 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                           ),
                         ),
                       ),
+                      // A customer picked by mistake: back to a cash sale with no customer.
+                      if (widget.customerId != null) ...[
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: 'إزالة الزبون',
+                          child: InkWell(
+                            key: const Key('pos-customer-clear'),
+                            onTap: () => widget.onCustomer(null),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF2F2),
+                                border: Border.all(
+                                  color: const Color(0xFFFECACA),
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.close,
+                                size: 18,
+                                color: Color(0xFFDC2626),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                       // The web hides the recipient name on a delivery sale: the delivery
                       // window names the recipient instead.
                       if (widget.onRecipientName != null &&
