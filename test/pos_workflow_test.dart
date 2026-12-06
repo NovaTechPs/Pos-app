@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:waslapos_app/widgets/missing_barcode_dialog.dart';
 import 'package:waslapos_app/screens/pos_screen.dart';
 import 'package:waslapos_app/screens/pos_shell.dart';
 import 'package:waslapos_app/screens/printer_settings_screen.dart';
@@ -498,18 +499,80 @@ void main() {
       workspace().barcodeFocus.unfocus();
       await tester.pump();
       expect(workspace().barcodeFocus.hasFocus, isFalse);
-      // The first key of the scan moves the focus and is kept in the field.
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit0, character: '0');
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit0);
-      await tester.pump();
-      expect(workspace().barcodeFocus.hasFocus, isTrue);
       final barcode = find.byKey(const Key('pos-barcode-input'));
-      expect(tester.widget<TextField>(barcode).controller!.text, '0');
-      // The rest of the scan arrives as text input in the now focused field.
-      await tester.enterText(barcode, '00123');
+      // The whole scan is collected without moving the focus mid-code, so no digit is lost.
+      for (final (key, digit) in [
+        (LogicalKeyboardKey.digit0, '0'),
+        (LogicalKeyboardKey.digit0, '0'),
+        (LogicalKeyboardKey.digit1, '1'),
+        (LogicalKeyboardKey.digit2, '2'),
+      ]) {
+        await tester.sendKeyDownEvent(key, character: digit);
+        await tester.sendKeyUpEvent(key);
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(tester.widget<TextField>(barcode).controller!.text, '0012');
+      expect(workspace().barcodeFocus.hasFocus, isFalse);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit3, character: '3');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit3);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(workspace().cart.single['product_id'], 1);
+      // Once the scan is done the field has the focus again.
+      expect(workspace().barcodeFocus.hasFocus, isTrue);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'scanning the same item again and again keeps every digit of each scan',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer(lineContract: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PosScreen(user: user, networkStatus: TestNetworkStatus()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await groupSimilarItems(tester);
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      workspace().barcodeFocus.requestFocus();
+      await tester.pump();
+      const digits = {
+        '0': LogicalKeyboardKey.digit0,
+        '1': LogicalKeyboardKey.digit1,
+        '2': LogicalKeyboardKey.digit2,
+        '3': LogicalKeyboardKey.digit3,
+      };
+      for (var scan = 1; scan <= 3; scan++) {
+        // A scanner types each digit as a key, then Enter, with no pause between scans.
+        for (final digit in '00123'.split('')) {
+          await tester.sendKeyDownEvent(digits[digit]!, character: digit);
+          await tester.sendKeyUpEvent(digits[digit]!);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        expect(workspace().barcodeFocus.hasFocus, isTrue, reason: 'scan $scan');
+      }
+      await tester.pumpAndSettle();
+      expect(workspace().cart.single['quantity'], 3);
+      expect(find.byType(MissingBarcodeDialog), findsNothing);
+      // Typing by hand still edits where the cursor is.
+      final barcode = find.byKey(const Key('pos-barcode-input'));
+      final controller = tester.widget<TextField>(barcode).controller!;
+      controller.value = const TextEditingValue(
+        text: '0023',
+        selection: TextSelection.collapsed(offset: 2),
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.digit1, character: '1');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.digit1);
+      await tester.pumpAndSettle();
+      expect(workspace().cart.single['quantity'], 4);
+      expect(controller.text, isEmpty);
     },
   );
 

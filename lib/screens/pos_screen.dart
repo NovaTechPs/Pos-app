@@ -442,6 +442,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     _automaticSyncTimer?.cancel();
     _loadRetryTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_handleShortcut);
+    _focusBarcodeAfterTyping?.cancel();
     _searchDebounce?.cancel();
     _barcodeController.dispose();
     _barcodeDebounce?.cancel();
@@ -3110,26 +3111,80 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
 
   /// A key typed after the focus left every text field (seen on Windows after a while
   /// idle) goes to the barcode field, so a scanner works without clicking it first.
+  ///
+  /// The field only takes the focus once the keys pause: moving it while a scanner is still
+  /// typing could drop a digit, so the whole code is collected here and Enter submits it.
   bool _typeIntoBarcode(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
+    if (_typedOutsideBarcode &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      _focusBarcodeAfterTyping?.cancel();
+      _typedOutsideBarcode = false;
+      _addExactBarcodeMatch(_barcodeController.text);
+      if (_barcodeMayTakeFocus) _barcodeFocusNode.requestFocus();
+      return true;
+    }
     final character = event.character;
     if (character == null ||
         character.isEmpty ||
         // Control keys and space (which presses a focused button) stay where they are.
         character.codeUnitAt(0) <= 32 ||
-        character.codeUnitAt(0) == 127 ||
-        !_barcodeMayTakeFocus) {
+        character.codeUnitAt(0) == 127) {
       return false;
     }
+    if (_barcodeFocusNode.hasFocus) return _typeIntoFocusedBarcode(character);
+    if (!_barcodeMayTakeFocus) return false;
     final text = _barcodeController.text + character;
     _barcodeController.value = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
-    _barcodeFocusNode.requestFocus();
+    _typedOutsideBarcode = true;
+    _focusBarcodeAfterTyping?.cancel();
+    _focusBarcodeAfterTyping = Timer(const Duration(milliseconds: 400), () {
+      _typedOutsideBarcode = false;
+      if (_barcodeMayTakeFocus) _barcodeFocusNode.requestFocus();
+    });
     _onBarcodeInput(text);
     return true;
   }
+
+  /// On Windows a scanner types faster than the system's text input keeps up with: a digit
+  /// could be dropped or overwritten when the field was just emptied after the previous scan
+  /// (a code read as 958326545504 instead of 6958326545504). Each key is written into the
+  /// field here instead, in the order the keyboard sent it; editing keys (Backspace, arrows,
+  /// Enter) still go to the field.
+  bool _typeIntoFocusedBarcode(String character) {
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.windows ||
+        _missingBarcodeOpen ||
+        _holdPromptOpen ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    final value = _barcodeController.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    final text = value.text.replaceRange(
+      selection.start,
+      selection.end,
+      character,
+    );
+    _barcodeController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(
+        offset: selection.start + character.length,
+      ),
+    );
+    _onBarcodeInput(text);
+    return true;
+  }
+
+  /// Keys are going into the barcode field while the focus is elsewhere.
+  bool _typedOutsideBarcode = false;
+  Timer? _focusBarcodeAfterTyping;
 
   bool _handleShortcut(KeyEvent event) {
     if (!mounted || !PosShell.isActive(context)) return false;
