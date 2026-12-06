@@ -30,6 +30,17 @@ android {
         versionName = flutter.versionName
     }
 
+    // The GitHub release build names the key file outright, so it cannot fall back to a
+    // generated key that installed devices would refuse.
+    System.getenv("WASLA_DEBUG_KEYSTORE")?.let { path ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(path)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

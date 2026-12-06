@@ -97,9 +97,16 @@ jobs:
             echo "::error::Add the ANDROID_DEBUG_KEYSTORE secret; without it devices cannot install the update."
             exit 1
           fi
-          mkdir -p ~/.android
-          echo "$KEYSTORE" | base64 --decode > ~/.android/debug.keystore
+          printf '%s' "$KEYSTORE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/debug.keystore"
+          echo "WASLA_DEBUG_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
       - run: flutter build apk --release
+      # The certificate of the key on the shop's build computer; anything else is never published.
+      - name: Check the signing key
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
+          "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | tee certs.txt
+          grep -q 'SHA-256 digest: c844842b3de6acba058bdb45646770bc52ffed2092f3efe1acec8524c97752e5' certs.txt \
+            || { echo "::error::The APK is not signed with the shop's key; check the ANDROID_DEBUG_KEYSTORE secret."; exit 1; }
       - run: cp build/app/outputs/flutter-apk/app-release.apk "WaslaPOS-${{ needs.version.outputs.version }}-build${{ needs.version.outputs.build }}.apk"
       - uses: actions/upload-artifact@v4
         with:
