@@ -47,6 +47,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   final _search = TextEditingController();
 
+  /// Per-column search text over the rows already shown (column index → text).
+  final Map<int, String> _columnSearch = {};
+
   @override
   void initState() {
     super.initState();
@@ -151,6 +154,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _filters.branchId = _defaultBranch();
       }
       _search.clear();
+      _columnSearch.clear();
       _result = null;
       _error = null;
     });
@@ -617,6 +621,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
     ),
   );
 
+  bool _matchesColumnSearch(List row) {
+    for (final entry in _columnSearch.entries) {
+      final cell = entry.key < row.length ? '${row[entry.key]}' : '';
+      if (!cell.toLowerCase().contains(entry.value)) return false;
+    }
+    return true;
+  }
+
   Widget _resultSection() {
     if (_loading && _result == null) {
       return const Padding(
@@ -711,12 +723,52 @@ class _ReportsScreenState extends State<ReportsScreen> {
             child: DataTable(
               key: const Key('report-table'),
               headingRowColor: const WidgetStatePropertyAll(Color(0xFFF1F5F9)),
+              headingRowHeight: 92,
               columns: [
-                for (final column in columns)
-                  DataColumn(label: Text('${column['label']}')),
+                for (var i = 0; i < columns.length; i++)
+                  DataColumn(
+                    label: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${columns[i]['label']}'),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          width: 130,
+                          height: 36,
+                          child: TextField(
+                            key: ValueKey('report-column-search-$_report-$i'),
+                            style: const TextStyle(fontSize: 13),
+                            decoration: InputDecoration(
+                              hintText: 'بحث',
+                              isDense: true,
+                              filled: true,
+                              fillColor: Colors.white,
+                              prefixIcon: const Icon(Icons.search, size: 16),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 28,
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 8,
+                              ),
+                              border: const OutlineInputBorder(),
+                            ),
+                            onChanged: (text) => setState(() {
+                              if (text.trim().isEmpty) {
+                                _columnSearch.remove(i);
+                              } else {
+                                _columnSearch[i] = text.trim().toLowerCase();
+                              }
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
               rows: [
-                for (final row in rows)
+                for (final row in rows.where(_matchesColumnSearch))
                   DataRow(
                     cells: [
                       for (var i = 0; i < columns.length; i++)
@@ -725,6 +777,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
               ],
             ),
+          ),
+        if (rows.isNotEmpty &&
+            _columnSearch.isNotEmpty &&
+            !rows.any(_matchesColumnSearch))
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('لا توجد أسطر تطابق البحث في الأعمدة.'),
           ),
         if (lastPage > 1)
           Padding(

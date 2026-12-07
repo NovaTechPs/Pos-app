@@ -179,6 +179,21 @@ void main() {
       expect(service.calls.last.$3, 2);
       expect(find.text('2026-11-02'), findsOneWidget);
 
+      // Each column has its own search box over the rows shown.
+      await tester.enterText(
+        find.byKey(const ValueKey('report-column-search-sales-1')),
+        '999',
+      );
+      await tester.pump();
+      expect(find.text('2026-11-02'), findsNothing);
+      expect(find.text('لا توجد أسطر تطابق البحث في الأعمدة.'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('report-column-search-sales-1')),
+        '150',
+      );
+      await tester.pump();
+      expect(find.text('2026-11-02'), findsOneWidget);
+
       // A quick period reloads the report for it.
       await tester.tap(find.text('أمس'));
       await tester.pumpAndSettle();
