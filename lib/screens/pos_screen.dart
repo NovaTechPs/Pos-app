@@ -46,8 +46,17 @@ import 'barcode_scan_screen.dart';
 class PosScreen extends StatefulWidget {
   final Map<String, dynamic> user;
 
-  const PosScreen({super.key, required this.user, this.networkStatus});
+  const PosScreen({
+    super.key,
+    required this.user,
+    this.networkStatus,
+    this.keepsDraft = true,
+  });
   final NetworkStatusSource? networkStatus;
+
+  /// The branch has one saved cart draft; a second POS tab (opened with a right
+  /// click) starts empty and leaves that draft to the first one.
+  final bool keepsDraft;
 
   @override
   State<PosScreen> createState() => _PosScreenState();
@@ -166,7 +175,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   }
 
   void _persistDraft() {
-    if (!_draftReady) return;
+    if (!_draftReady || !widget.keepsDraft) return;
     final store = ApiClient.offlineStore;
     if (store == null) return;
     final viewing = _viewingInvoice != null;
@@ -367,7 +376,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       final records = await Future.wait([
         _checkoutService.read(),
         _heldService.read(),
-        ApiClient.offlineStore?.draft(_branchId) ?? Future.value(null),
+        widget.keepsDraft
+            ? ApiClient.offlineStore?.draft(_branchId) ?? Future.value(null)
+            : Future.value(null),
       ]);
       if (!mounted) return;
       _checkoutRecord = records[0];

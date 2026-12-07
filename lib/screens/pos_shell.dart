@@ -60,8 +60,12 @@ class PosShell extends StatefulWidget {
 }
 
 class _Department {
-  _Department(this.title, this.screen);
+  _Department(this.title, this.screen, {String? section})
+    : section = section ?? title;
   final String title;
+
+  /// The section the tab shows; a second copy opened with a right click has a numbered title.
+  final String section;
   final Widget screen;
   final navigator = GlobalKey<NavigatorState>();
 }
@@ -92,6 +96,53 @@ class _PosShellState extends State<PosShell> {
     _automaticSync?.dispose();
     super.dispose();
   }
+
+  /// Menus pop this prefix before a section's title when it was right-clicked.
+  static const _newTabPrefix = 'new-tab:';
+
+  /// Like the web's right click on a section link: always a new tab, even when the
+  /// section is already open; a second «نقطة البيع» is a separate cart.
+  void openNew(String section) {
+    final screen = section == 'نقطة البيع'
+        ? PosScreen(user: widget.user, keepsDraft: false)
+        : _departments[section];
+    if (screen == null) return;
+    if (!_tabs.any((tab) => tab.section == section)) {
+      open(section, screen);
+      return;
+    }
+    var number = 2;
+    while (_tabs.any((tab) => tab.title == '$section ($number)')) {
+      number++;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _tabs.add(_Department('$section ($number)', screen, section: section));
+      _selected = _tabs.length - 1;
+    });
+  }
+
+  /// Opens a section picked from a menu, in a new tab when it was right-clicked.
+  void _openPicked(String value) {
+    if (value.startsWith(_newTabPrefix)) {
+      openNew(value.substring(_newTabPrefix.length));
+      return;
+    }
+    final screen = _departments[value];
+    if (screen != null) open(value, screen);
+  }
+
+  /// A menu entry for a section that a right click opens in a new tab.
+  PopupMenuItem<String> _sectionMenuItem(String title) => PopupMenuItem(
+    value: title,
+    child: Builder(
+      builder: (context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTap: () => Navigator.of(context).pop('$_newTabPrefix$title'),
+        child: SizedBox(width: double.infinity, child: Text(title)),
+      ),
+    ),
+  );
 
   void open(String title, Widget screen) {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -243,12 +294,11 @@ class _PosShellState extends State<PosShell> {
                           DesktopPosViewport.choose(size.key);
                           return;
                         }
-                        final screen = _departments[title];
-                        if (screen != null) open(title, screen);
+                        _openPicked(title);
                       },
                       itemBuilder: (_) => [
                         for (final title in _departments.keys)
-                          PopupMenuItem(value: title, child: Text(title)),
+                          _sectionMenuItem(title),
                         const PopupMenuDivider(),
                         const PopupMenuItem<String>(
                           enabled: false,
@@ -302,21 +352,24 @@ class _PosShellState extends State<PosShell> {
                     ),
                     const SizedBox(width: 22),
                     const SizedBox(height: 24, child: VerticalDivider()),
-                    TextButton.icon(
-                      onPressed: () => open(
-                        'لوحة التحكم',
-                        DashboardScreen(user: widget.user),
-                      ),
-                      icon: const Icon(
-                        Icons.home_outlined,
-                        color: Color(0xFF737373),
-                        size: 20,
-                      ),
-                      label: const Text(
-                        'لوحة التحكم',
-                        style: TextStyle(
+                    GestureDetector(
+                      onSecondaryTap: () => openNew('لوحة التحكم'),
+                      child: TextButton.icon(
+                        onPressed: () => open(
+                          'لوحة التحكم',
+                          DashboardScreen(user: widget.user),
+                        ),
+                        icon: const Icon(
+                          Icons.home_outlined,
                           color: Color(0xFF737373),
-                          fontSize: 16,
+                          size: 20,
+                        ),
+                        label: const Text(
+                          'لوحة التحكم',
+                          style: TextStyle(
+                            color: Color(0xFF737373),
+                            fontSize: 16,
+                          ),
                         ),
                       ),
                     ),
@@ -388,17 +441,9 @@ class _PosShellState extends State<PosShell> {
                               children: [
                                 PopupMenuButton<String>(
                                   tooltip: 'فتح قسم',
-                                  onSelected: (title) {
-                                    final screen = _departments[title];
-                                    if (screen != null) open(title, screen);
-                                  },
+                                  onSelected: _openPicked,
                                   itemBuilder: (_) => _departments.keys
-                                      .map(
-                                        (title) => PopupMenuItem(
-                                          value: title,
-                                          child: Text(title),
-                                        ),
-                                      )
+                                      .map(_sectionMenuItem)
                                       .toList(),
                                   child: Container(
                                     margin: const EdgeInsets.fromLTRB(
@@ -587,9 +632,12 @@ class _PosShellState extends State<PosShell> {
               runSpacing: 12,
               children: [
                 for (final entry in _departments.entries)
-                  OutlinedButton(
-                    onPressed: () => open(entry.key, entry.value),
-                    child: Text(entry.key),
+                  GestureDetector(
+                    onSecondaryTap: () => openNew(entry.key),
+                    child: OutlinedButton(
+                      onPressed: () => open(entry.key, entry.value),
+                      child: Text(entry.key),
+                    ),
                   ),
               ],
             ),
@@ -671,7 +719,7 @@ class _PosShellState extends State<PosShell> {
 
   Widget _sidebarContent(bool expanded) {
     final departments = _departments;
-    final current = _tabs.isEmpty ? null : _tabs[_selected].title;
+    final current = _tabs.isEmpty ? null : _tabs[_selected].section;
     const ink = Color(0xFF0F172A);
     const muted = Color(0xFF64748B);
     final primary = Theme.of(context).colorScheme.primary;
@@ -687,6 +735,7 @@ class _PosShellState extends State<PosShell> {
             final screen = departments[title];
             if (screen != null) open(title, screen);
           },
+          onSecondaryTap: () => openNew(title),
           child: SizedBox(
             height: 42,
             child: Row(
