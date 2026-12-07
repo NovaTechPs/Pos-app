@@ -83,6 +83,49 @@ void main() {
   });
 
   test(
+    'the Windows updater runs its script with every path, once the app has closed',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('wasla update test ');
+      addTearDown(() => dir.delete(recursive: true));
+      final script = File('${dir.path}\\apply update.ps1')
+        ..writeAsStringSync(r'''
+param([string]$Source, [string]$Target, [int]$AppPid, [string]$Exe)
+Wait-Process -Id $AppPid -Timeout 30 -ErrorAction SilentlyContinue
+"$Source|$Target|$Exe|$($null -eq (Get-Process -Id $AppPid -ErrorAction SilentlyContinue))" |
+  Out-File -LiteralPath (Join-Path $Target 'ran.txt') -Encoding utf8
+''');
+      final target = await Directory('${dir.path}\\Program Files\\Wasla')
+          .create(recursive: true);
+      final app = await Process.start('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        'Start-Sleep -Seconds 2',
+      ]);
+
+      final result = await UpdateService.startWindowsUpdater(
+        script: script.path,
+        source: '${dir.path}\\new files',
+        target: target.path,
+        appPid: app.pid,
+        exe: '${target.path}\\WaslaPOS.exe',
+      );
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+
+      final marker = File('${target.path}\\ran.txt');
+      final deadline = DateTime.now().add(const Duration(seconds: 50));
+      while (!marker.existsSync() && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      expect(
+        marker.readAsStringSync().replaceAll('﻿', '').trim(),
+        '${dir.path}\\new files|${target.path}|${target.path}\\WaslaPOS.exe|True',
+      );
+    },
+    skip: !Platform.isWindows,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
     'the downloaded file is kept only when it matches the announced one',
     () async {
       ApiClient.client = MockClient((request) async {

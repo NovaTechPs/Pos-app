@@ -235,30 +235,62 @@ class UpdateService {
         'انتظر انتهاء حفظ الفاتورة أو المزامنة ثم أعد المحاولة.',
       );
     }
+    // PowerShell started directly as a detached process has no console and quits before running
+    // the script, so the app closed without updating. Start-Process gives it its own hidden
+    // window and lets it outlive the app.
+    final ProcessResult launch;
     try {
-      await Process.start('powershell.exe', [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-WindowStyle',
-        'Hidden',
-        '-File',
-        script.path,
-        '-Source',
-        staging.path,
-        '-Target',
-        folder.path,
-        '-AppPid',
-        '$pid',
-        '-Exe',
-        exe.path,
-      ], mode: ProcessStartMode.detached);
+      launch = await startWindowsUpdater(
+        script: script.path,
+        source: staging.path,
+        target: folder.path,
+        appPid: pid,
+        exe: exe.path,
+      );
     } catch (_) {
+      SyncService.endCheckout();
+      throw StateError('تعذر بدء التحديث؛ أعد المحاولة.');
+    }
+    if (launch.exitCode != 0) {
       SyncService.endCheckout();
       throw StateError('تعذر بدء التحديث؛ أعد المحاولة.');
     }
     exit(0);
   }
+
+  /// Runs [script] with -Source, -Target, -AppPid and -Exe in a hidden PowerShell window that
+  /// keeps running after the app exits.
+  @visibleForTesting
+  static Future<ProcessResult> startWindowsUpdater({
+    required String script,
+    required String source,
+    required String target,
+    required int appPid,
+    required String exe,
+  }) => Process.run(
+    'powershell.exe',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', _launchScript],
+    environment: {
+      'WASLA_UPDATE_SCRIPT': script,
+      'WASLA_UPDATE_DIR': source,
+      'WASLA_UPDATE_TARGET': target,
+      'WASLA_UPDATE_PID': '$appPid',
+      'WASLA_UPDATE_EXE': exe,
+    },
+  );
+
+  /// Starts [_windowsScript] in its own hidden PowerShell window; every path is quoted because
+  /// Start-Process joins the arguments into one command line. One line only: -Command runs
+  /// nothing after the first line break.
+  static const _launchScript =
+      r"$ErrorActionPreference = 'Stop'; $q = [char]34; "
+      r'Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('
+      r"'-NoProfile', '-ExecutionPolicy', 'Bypass', "
+      r"'-File', ($q + $env:WASLA_UPDATE_SCRIPT + $q), "
+      r"'-Source', ($q + $env:WASLA_UPDATE_DIR + $q), "
+      r"'-Target', ($q + $env:WASLA_UPDATE_TARGET + $q), "
+      r"'-AppPid', $env:WASLA_UPDATE_PID, "
+      r"'-Exe', ($q + $env:WASLA_UPDATE_EXE + $q))";
 
   /// Waits for the app to close, copies the new files over it and opens it again. Only program
   /// files are replaced; the app's data folder is elsewhere and stays as it is.
