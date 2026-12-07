@@ -3031,6 +3031,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           '${result['local_save_failed'] == true ? '؛ تعذر حفظ النسخة المحلية' : ''}',
         );
         setState(() => _isCheckingOut = false);
+        // The next invoice starts for a walk-in customer, with walk-in prices.
+        if (_selectedCustomerId != null) {
+          unawaited(_reloadProductsForCustomer(null));
+        }
         _barcodeFocusNode.requestFocus();
         // A new invoice uses the loaded catalog; explicit refresh/customer changes reload prices.
         // Queue a snapshot so printer dialogs cannot lock the next invoice or print a later sale.
