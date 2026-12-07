@@ -119,9 +119,9 @@ abstract final class ReceiptBuilder {
       bool prominent = false,
       String? unit,
     }) => pw.Container(
-      margin: const pw.EdgeInsets.only(top: 4),
+      margin: const pw.EdgeInsets.only(top: 5),
       padding: pw.EdgeInsets.symmetric(
-        vertical: prominent ? 5 : 3,
+        vertical: prominent ? 7 : 5,
         horizontal: 4,
       ),
       decoration: pw.BoxDecoration(
@@ -218,7 +218,6 @@ abstract final class ReceiptBuilder {
         : order['type'] == 'purchase'
         ? 'فاتورة مشتريات'
         : (isReturn ? 'فاتورة مرتجع' : 'فاتورة بيع');
-    const shade = PdfColor.fromInt(0xFFE5E7EB);
     final quantities = items.fold<double>(
       0,
       (sum, item) => sum + (SaleData.number(item['quantity']) ?? 0),
@@ -270,9 +269,10 @@ abstract final class ReceiptBuilder {
                 children: [
                   if (storeName != null && storeName.isNotEmpty)
                     text(storeName, size: 15),
-                  text('شكراً لتعاملكم معنا', size: 9, bold: false),
-                  text(title, size: 10),
-                  pw.SizedBox(height: 4),
+                  pw.SizedBox(height: 2),
+                  text('شكراً لتعاملكم معنا', size: 10, bold: false),
+                  text(title, size: 10, bold: false),
+                  pw.SizedBox(height: 6),
                   pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
@@ -289,7 +289,7 @@ abstract final class ReceiptBuilder {
                       ),
                     ],
                   ),
-                  pw.SizedBox(height: 3),
+                  pw.SizedBox(height: 5),
                   if (customer != null &&
                       !_walkInNames.contains('$customer'.trim()))
                     text(
@@ -343,7 +343,6 @@ abstract final class ReceiptBuilder {
                     },
                     children: [
                       pw.TableRow(
-                        decoration: const pw.BoxDecoration(color: shade),
                         children: [
                           cell('مبلغ', heading: true),
                           cell('سعر', heading: true),
@@ -411,8 +410,8 @@ abstract final class ReceiptBuilder {
                     ),
                   ],
                   if (invoiceNotes.isNotEmpty) ...[
-                    pw.SizedBox(height: 5),
-                    text('ملاحظات: $invoiceNotes', size: 10),
+                    pw.SizedBox(height: 6),
+                    text('ملاحظات: $invoiceNotes', size: 10, bold: false),
                   ],
                   if (barcodeData != null) ...[
                     pw.SizedBox(height: 6),
@@ -430,10 +429,10 @@ abstract final class ReceiptBuilder {
                   pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.center,
                     children: [
-                      text('تاريخ ووقت الطباعة ', size: 8, bold: false),
+                      text('تاريخ ووقت الطباعة ', size: 9, bold: false),
                       text(
                         '${date(printed)} ${time(printed)}',
-                        size: 8,
+                        size: 9,
                         bold: false,
                         direction: pw.TextDirection.ltr,
                       ),
