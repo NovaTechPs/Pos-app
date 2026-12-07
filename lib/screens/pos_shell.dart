@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../services/api_client.dart';
 import '../services/automatic_sync.dart';
 import '../widgets/logout_button.dart';
+import '../widgets/work_offline_toggle.dart';
 import '../widgets/sync_status_button.dart';
 import '../widgets/desktop_pos_viewport.dart';
 import 'dashboard_screen.dart';
@@ -375,8 +376,18 @@ class _PosShellState extends State<PosShell> {
                     ),
                     const Spacer(),
                     PopupMenuButton<String>(
-                      onSelected: (_) => LogoutButton.logout(context),
+                      key: const Key('user-menu'),
+                      onSelected: (value) => value == 'work-offline'
+                          ? WorkOfflineToggle.toggle(context)
+                          : LogoutButton.logout(context),
                       itemBuilder: (_) => [
+                        CheckedPopupMenuItem(
+                          key: const Key('user-menu-work-offline'),
+                          value: 'work-offline',
+                          checked: ApiClient.workOffline.value,
+                          child: const Text('العمل بدون إنترنت'),
+                        ),
+                        const PopupMenuDivider(),
                         const PopupMenuItem(
                           value: 'logout',
                           child: Text('تسجيل الخروج'),
@@ -567,8 +578,11 @@ class _PosShellState extends State<PosShell> {
                                   ),
                                 ),
                                 if (_isAndroid ||
-                                    MediaQuery.sizeOf(context).width < 1050)
+                                    MediaQuery.sizeOf(context).width <
+                                        1050) ...[
+                                  const WorkOfflineToggle(),
                                   const LogoutButton(),
+                                ],
                                 if (!_isAndroid)
                                   SyncStatusButton(
                                     onPressed: () => open(

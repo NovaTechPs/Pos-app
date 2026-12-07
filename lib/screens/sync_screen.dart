@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../services/api_client.dart';
+import '../widgets/work_offline_toggle.dart';
 import '../services/printer_service.dart';
 import '../services/sync_service.dart';
 import '../services/api_config.dart';
@@ -218,21 +219,18 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _setWorkOffline(bool enabled) async {
-    await ApiClient.setWorkOffline(enabled);
+    // Back online: the invoices saved meanwhile are sent, then the list reloads.
+    await WorkOfflineToggle.set(
+      enabled,
+      whenSent: () {
+        if (mounted) unawaited(_load());
+      },
+    );
     if (!mounted) return;
     setState(() {
       _error = null;
       _preparationMessage = null;
     });
-    // Back online: check the server and send the invoices saved meanwhile.
-    if (!enabled) {
-      unawaited(
-        ApiClient.reachServer(_branchId).then((reached) async {
-          if (reached) await SyncService.synchronizeAutomatically();
-          if (mounted) await _load();
-        }),
-      );
-    }
   }
 
   @override

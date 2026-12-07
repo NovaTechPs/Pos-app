@@ -845,6 +845,48 @@ void main() {
   );
 
   testDesktopWidgets(
+    '«العمل بدون إنترنت» is in the user menu and, on narrow screens like phones, the top bar',
+    (tester) async {
+      addTearDown(() => ApiClient.workOffline.value = false);
+      addTearDown(() => ApiClient.offline.value = false);
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer();
+      await tester.pumpWidget(const MaterialApp(home: PosShell(user: user)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work-offline-toggle')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('user-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('user-menu-work-offline')));
+      await tester.pumpAndSettle();
+      expect(ApiClient.workOffline.value, isTrue);
+      expect(ApiClient.offline.value, isTrue);
+      expect(find.textContaining('العمل بدون إنترنت مفعّل'), findsOneWidget);
+
+      // Phones and narrow windows have no user menu: a top-bar button instead.
+      tester.view.physicalSize = const Size(900, 800);
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const Key('work-offline-toggle'));
+      expect(toggle, findsOneWidget);
+      expect(
+        find.descendant(of: toggle, matching: find.byIcon(Icons.wifi_off)),
+        findsOneWidget,
+      );
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(ApiClient.workOffline.value, isFalse);
+      expect(
+        find.descendant(of: toggle, matching: find.byIcon(Icons.wifi)),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
     'a saved invoice opens in the cart for viewing and unlocks with «تعديل»',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
