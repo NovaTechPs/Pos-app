@@ -20,6 +20,60 @@ void main() {
   });
   tearDown(() => ApiClient.client.close());
 
+  test(
+    'working offline keeps every request off the server until it is turned off',
+    () async {
+      await ApiClient.saveSession(
+        token: 'secret',
+        session: {
+          'user': {'id': 7, 'tenant_id': 1, 'branch_id': 2},
+        },
+      );
+      var calls = 0;
+      ApiClient.client = MockClient((_) async {
+        calls++;
+        return http.Response('{}', 200);
+      });
+      await ApiClient.setWorkOffline(true);
+      expect(ApiClient.offline.value, isTrue);
+      await expectLater(
+        ApiClient.post(Uri.parse('${ApiConfig.baseUrl}/pos/orders'), body: {}),
+        throwsA(isA<http.ClientException>()),
+      );
+      await expectLater(
+        ApiClient.get(Uri.parse('${ApiConfig.baseUrl}/theme')),
+        throwsA(isA<http.ClientException>()),
+      );
+      expect(await ApiClient.reachServer(2), isFalse);
+      ApiClient.offline.value = false;
+      expect(
+        ApiClient.offline.value,
+        isTrue,
+        reason: 'nothing else turns it off',
+      );
+      expect(calls, 0);
+
+      await ApiClient.initialize();
+      expect(
+        ApiClient.workOffline.value,
+        isTrue,
+        reason: 'kept after a restart',
+      );
+      expect(ApiClient.offline.value, isTrue);
+
+      await ApiClient.setWorkOffline(false);
+      await ApiClient.saveSession(
+        token: 'secret',
+        session: {
+          'user': {'id': 7, 'tenant_id': 1, 'branch_id': 2},
+        },
+      );
+      expect(await ApiClient.reachServer(2), isTrue);
+      expect(ApiClient.offline.value, isFalse);
+      expect(calls, 1);
+    },
+  );
+
   test('confirmed writes renew connectivity only for their authenticated session and branch', () async {
     await ApiClient.saveSession(
       token: 'secret',

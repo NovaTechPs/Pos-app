@@ -26,6 +26,7 @@ class SyncService {
 
   static Future<void> synchronizeAutomatically() async {
     if (_automaticActive ||
+        ApiClient.workOffline.value ||
         busy.value ||
         _checkoutActive ||
         ApiClient.token == null ||
@@ -87,6 +88,9 @@ class SyncService {
     List<Map<String, dynamic>>? snapshot,
   ]) async {
     if (busy.value) return;
+    if (ApiClient.workOffline.value) {
+      throw StateError('أوقف «العمل بدون إنترنت» أولاً ثم زامن الفواتير.');
+    }
     if (_checkoutActive) {
       throw StateError('انتظر اكتمال حفظ الفاتورة قبل المزامنة.');
     }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -215,6 +217,24 @@ class _SyncScreenState extends State<SyncScreen> {
     await _load();
   }
 
+  Future<void> _setWorkOffline(bool enabled) async {
+    await ApiClient.setWorkOffline(enabled);
+    if (!mounted) return;
+    setState(() {
+      _error = null;
+      _preparationMessage = null;
+    });
+    // Back online: check the server and send the invoices saved meanwhile.
+    if (!enabled) {
+      unawaited(
+        ApiClient.reachServer(_branchId).then((reached) async {
+          if (reached) await SyncService.synchronizeAutomatically();
+          if (mounted) await _load();
+        }),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('المزامنة والفواتير المحلية')),
@@ -229,6 +249,24 @@ class _SyncScreenState extends State<SyncScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  ValueListenableBuilder<bool>(
+                    valueListenable: ApiClient.workOffline,
+                    builder: (_, working, _) => Card(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      child: SwitchListTile(
+                        key: const Key('work-offline'),
+                        value: working,
+                        onChanged: _setWorkOffline,
+                        secondary: Icon(working ? Icons.wifi_off : Icons.wifi),
+                        title: const Text('العمل بدون إنترنت'),
+                        subtitle: Text(
+                          working
+                              ? 'البرنامج لا يتصل بالخادم حتى مع وجود إنترنت. تُحفظ الفواتير على هذا الجهاز وتُرسل عند إيقاف هذا الخيار.'
+                              : 'شغّله ليعمل البرنامج من البيانات المحفوظة على الجهاز حتى مع وجود إنترنت.',
+                        ),
+                      ),
+                    ),
+                  ),
                   const Text(
                     'الفواتير المحلية محفوظة على هذا الجهاز. تُرسل بالحساب والفرع والوردية الأصلية عند المزامنة.',
                   ),
@@ -256,39 +294,53 @@ class _SyncScreenState extends State<SyncScreen> {
                   ),
                   const SizedBox(height: 8),
                   ValueListenableBuilder<bool>(
-                    valueListenable: SyncService.busy,
-                    builder: (_, busy, _) => OutlinedButton.icon(
-                      key: const Key('prepare-offline'),
-                      onPressed:
-                          _preparing || busy || ApiClient.sessionExpired.value
-                          ? null
-                          : _prepareOffline,
-                      icon: const Icon(Icons.download_for_offline_outlined),
-                      label: Text(
-                        _preparing
-                            ? 'جارٍ تنزيل البيانات والتحقق من الخادم…'
-                            : 'تجهيز العمل دون اتصال',
+                    valueListenable: ApiClient.workOffline,
+                    builder: (_, working, _) => ValueListenableBuilder<bool>(
+                      valueListenable: SyncService.busy,
+                      builder: (_, busy, _) => OutlinedButton.icon(
+                        key: const Key('prepare-offline'),
+                        onPressed:
+                            working ||
+                                _preparing ||
+                                busy ||
+                                ApiClient.sessionExpired.value
+                            ? null
+                            : _prepareOffline,
+                        icon: const Icon(Icons.download_for_offline_outlined),
+                        label: Text(
+                          _preparing
+                              ? 'جارٍ تنزيل البيانات والتحقق من الخادم…'
+                              : 'تجهيز العمل دون اتصال',
+                        ),
                       ),
                     ),
                   ),
                   if (_preparationMessage != null) Text(_preparationMessage!),
                   const SizedBox(height: 10),
                   ValueListenableBuilder<bool>(
-                    valueListenable: SyncService.busy,
-                    builder: (_, busy, _) => FilledButton.icon(
-                      onPressed:
-                          busy || _preparing || ApiClient.sessionExpired.value
-                          ? null
-                          : _sync,
-                      icon: busy
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.sync),
-                      label: Text(
-                        busy ? 'جارٍ التحقق والمزامنة…' : 'مزامنة الآن',
+                    valueListenable: ApiClient.workOffline,
+                    builder: (_, working, _) => ValueListenableBuilder<bool>(
+                      valueListenable: SyncService.busy,
+                      builder: (_, busy, _) => FilledButton.icon(
+                        onPressed:
+                            working ||
+                                busy ||
+                                _preparing ||
+                                ApiClient.sessionExpired.value
+                            ? null
+                            : _sync,
+                        icon: busy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.sync),
+                        label: Text(
+                          busy ? 'جارٍ التحقق والمزامنة…' : 'مزامنة الآن',
+                        ),
                       ),
                     ),
                   ),

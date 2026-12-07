@@ -8,19 +8,57 @@ import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'offline_store.dart';
 
+/// Stays on while the cashier chose to work offline, whatever a request reports.
+class _OfflineFlag extends ValueNotifier<bool> {
+  _OfflineFlag() : super(false);
+
+  @override
+  set value(bool offline) =>
+      super.value = offline || ApiClient.workOffline.value;
+}
+
 class ApiClient {
   ApiClient._();
 
   static const _tokenKey = 'wasla_access_token';
   static const _sessionKey = 'wasla_user_session';
   static const _envelopeKey = 'wasla_session_v2';
+  static const _workOfflineKey = 'wasla_work_offline';
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
   static String? _token;
   static Map<String, dynamic>? _session;
   static final sessionExpired = ValueNotifier<bool>(false);
   static String? initializationError;
   static http.Client client = http.Client();
-  static final offline = ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> offline = _OfflineFlag();
+
+  /// The cashier's choice to work offline even with internet: no request reaches the
+  /// server, sales are saved on this device and sent when the choice is turned off.
+  /// It is a setting of the device, kept across restarts and logins.
+  static final workOffline = ValueNotifier<bool>(false);
+
+  static Future<void> setWorkOffline(bool enabled) async {
+    workOffline.value = enabled;
+    if (enabled) {
+      _connectionAge = null;
+      offline.value = true;
+    }
+    try {
+      await _storage.write(key: _workOfflineKey, value: enabled ? '1' : '0');
+    } catch (_) {
+      /* The choice still applies until the app closes. */
+    }
+  }
+
+  /// Fails a request to the server at once while working offline, as a lost connection
+  /// would, so every screen falls back to its saved copy or local invoices.
+  static void _refuseWhileWorkingOffline(Uri uri) {
+    if (workOffline.value &&
+        uri.origin == Uri.parse(ApiConfig.baseUrl).origin) {
+      throw http.ClientException('وضع العمل بدون إنترنت مفعّل', uri);
+    }
+  }
+
   static final cachedAt = ValueNotifier<String?>(null);
 
   /// How long a screen with a saved copy waits for the server before using it.
@@ -72,6 +110,12 @@ class ApiClient {
     sessionExpired.value = false;
     offline.value = false;
     cachedAt.value = null;
+    try {
+      workOffline.value = await _storage.read(key: _workOfflineKey) == '1';
+      if (workOffline.value) offline.value = true;
+    } catch (_) {
+      workOffline.value = false;
+    }
     try {
       final envelope = await _storage.read(key: _envelopeKey);
       if (envelope != null) {
@@ -199,6 +243,7 @@ class ApiClient {
       }
     }
     try {
+      _refuseWhileWorkingOffline(uri);
       final response = await _observe(
         client
             .get(
@@ -274,6 +319,7 @@ class ApiClient {
 
   /// A large file (an app update), read as it arrives instead of held in memory.
   static Future<http.StreamedResponse> download(Uri uri) async {
+    _refuseWhileWorkingOffline(uri);
     final request = http.Request('GET', uri)
       ..headers.addAll(await _headers(uri: uri));
     return client.send(request);
@@ -291,6 +337,7 @@ class ApiClient {
       ...await _headers(uri: uri, body: body, authenticated: authenticated),
     };
     try {
+      if (authenticated) _refuseWhileWorkingOffline(uri);
       final response = await _observe(
         client
             .post(
@@ -329,54 +376,63 @@ class ApiClient {
     Uri uri, {
     Object? body,
     Map<String, String>? headers,
-  }) async => _observe(
-    client
-        .patch(
-          uri,
-          headers: {
-            ...?headers,
-            ...await _headers(uri: uri, body: body),
-          },
-          body: body == null || body is String
-              ? body as String?
-              : jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 20)),
-  );
+  }) async {
+    _refuseWhileWorkingOffline(uri);
+    return _observe(
+      client
+          .patch(
+            uri,
+            headers: {
+              ...?headers,
+              ...await _headers(uri: uri, body: body),
+            },
+            body: body == null || body is String
+                ? body as String?
+                : jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 20)),
+    );
+  }
 
   static Future<http.Response> put(
     Uri uri, {
     Object? body,
     Map<String, String>? headers,
-  }) async => _observe(
-    client
-        .put(
-          uri,
-          headers: {
-            ...?headers,
-            ...await _headers(uri: uri, body: body),
-          },
-          body: body == null || body is String
-              ? body as String?
-              : jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 20)),
-  );
+  }) async {
+    _refuseWhileWorkingOffline(uri);
+    return _observe(
+      client
+          .put(
+            uri,
+            headers: {
+              ...?headers,
+              ...await _headers(uri: uri, body: body),
+            },
+            body: body == null || body is String
+                ? body as String?
+                : jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 20)),
+    );
+  }
 
   static Future<http.Response> delete(
     Uri uri, {
     Map<String, String>? headers,
-  }) async => _observe(
-    client
-        .delete(
-          uri,
-          headers: {
-            ...?headers,
-            ...await _headers(uri: uri),
-          },
-        )
-        .timeout(const Duration(seconds: 20)),
-  );
+  }) async {
+    _refuseWhileWorkingOffline(uri);
+    return _observe(
+      client
+          .delete(
+            uri,
+            headers: {
+              ...?headers,
+              ...await _headers(uri: uri),
+            },
+          )
+          .timeout(const Duration(seconds: 20)),
+    );
+  }
 
   static Future<http.Response> _observe(
     Future<http.Response> request, {

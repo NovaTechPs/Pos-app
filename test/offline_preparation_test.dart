@@ -55,6 +55,7 @@ void main() {
     });
     await tester.pumpWidget(const MaterialApp(home: SyncScreen()));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('prepare-offline')));
     await tester.tap(find.byKey(const Key('prepare-offline')));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 6));
@@ -129,6 +130,7 @@ void main() {
         await ApiClient.offlineStore!.saveDraft(1, {'notes': 'مسودة محفوظة'});
         await tester.pumpWidget(const MaterialApp(home: SyncScreen()));
         await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('prepare-offline')));
         await tester.tap(find.byKey(const Key('prepare-offline')));
         await tester.pumpAndSettle();
         expect(
@@ -168,6 +170,7 @@ void main() {
       );
       await tester.pumpWidget(const MaterialApp(home: SyncScreen()));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('prepare-offline')));
       await tester.tap(find.byKey(const Key('prepare-offline')));
       await tester.pumpAndSettle();
       expect(find.textContaining('تعذر تنزيل بيانات حديثة'), findsOneWidget);
