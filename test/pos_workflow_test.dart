@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -804,6 +805,41 @@ void main() {
       // The printer screen keeps a spinner running while it looks for printers.
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(PrinterSettingsScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'a right click on a section opens it in a new tab, like the web',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer();
+      await tester.pumpWidget(const MaterialApp(home: PosShell(user: user)));
+      await tester.pumpAndSettle();
+      expect(find.byType(PosScreen, skipOffstage: false), findsOneWidget);
+
+      final pos = find.byKey(const ValueKey('sidebar-نقطة البيع'));
+      await tester.tap(pos, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(find.byType(PosScreen, skipOffstage: false), findsNWidgets(2));
+      expect(find.text('نقطة البيع (2)'), findsOneWidget);
+      // The extra cart does not take over the branch's saved draft.
+      final screens = tester
+          .widgetList<PosScreen>(find.byType(PosScreen, skipOffstage: false))
+          .toList();
+      expect(screens.map((screen) => screen.keepsDraft), [true, false]);
+
+      // A plain click goes back to the open tab instead of adding one.
+      await tester.tap(pos);
+      await tester.pumpAndSettle();
+      expect(find.byType(PosScreen, skipOffstage: false), findsNWidgets(2));
+
+      await tester.tap(pos, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(find.text('نقطة البيع (3)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1660,13 +1696,12 @@ void main() {
   }
 
   testDesktopWidgets(
-    'a sale to a customer asks how much was paid; «لم يدفع» puts it all on the account',
+    'a sale to a customer asks how much was paid; unpaid by default puts it all on the account',
     (tester) async {
       final sent = await customerSale(
         tester,
         answer: () async {
-          await tester.tap(find.byKey(const Key('pos-customer-paid-none')));
-          await tester.pump();
+          // Nothing pressed: the window opens unpaid.
           expect(find.textContaining('على حساب الزبون: 12.00'), findsOneWidget);
           await tester.tap(find.byKey(const Key('pos-customer-paid-save')));
         },

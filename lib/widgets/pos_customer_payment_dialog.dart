@@ -33,7 +33,9 @@ class _CustomerPaymentDialog extends StatefulWidget {
 }
 
 class _CustomerPaymentDialogState extends State<_CustomerPaymentDialog> {
-  late final _amount = TextEditingController(text: _format(widget.total));
+  // Unpaid by default: the whole invoice goes on the customer's account unless the
+  // cashier types what was paid (the text is selected, so typing replaces it).
+  late final _amount = TextEditingController(text: _format(0));
 
   static String _format(double value) => value.toStringAsFixed(2);
   static double _round(double value) => (value * 100).roundToDouble() / 100;
