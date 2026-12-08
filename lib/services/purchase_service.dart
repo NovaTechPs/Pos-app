@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'api_client.dart';
 import 'api_config.dart';
 import 'api_exception.dart';
@@ -39,5 +41,50 @@ class PurchaseService {
       throw const ApiException('لا توجد فاتورة مشتريات مطابقة.');
     }
     return Map<String, dynamic>.from(data['purchase']);
+  }
+
+  /// The web «استعلام» list: up to 100 invoices, newest first, matching [search].
+  Future<List<Map<String, dynamic>>> search(int branchId, String search) async {
+    final response = await ApiClient.get(
+      Uri.parse('$baseUrl/pos/purchases/search').replace(
+        queryParameters: {
+          'branch_id': '$branchId',
+          if (search.trim().isNotEmpty) 'search': search.trim(),
+        },
+      ),
+    );
+    final data = await ApiException.decodeAsync(response);
+    return [
+      for (final purchase in data['purchases'] as List? ?? const [])
+        Map<String, dynamic>.from(purchase as Map),
+    ];
+  }
+
+  /// Deletes a saved invoice as the web «حذف» does; returns the server's message.
+  Future<String> delete(int purchaseId) async {
+    final response = await ApiClient.delete(
+      Uri.parse('$baseUrl/pos/purchases/$purchaseId'),
+    );
+    final data = await ApiException.decodeAsync(response);
+    return '${data['message'] ?? 'تم حذف فاتورة المشتريات.'}';
+  }
+
+  /// The PDF the web prints for this invoice, and the paper it was laid out on
+  /// (`a4`, `80mm` or `58mm`); [thermal] asks for the store's thermal roll.
+  Future<(Uint8List, String)> pdf(
+    int purchaseId, {
+    bool thermal = false,
+  }) async {
+    final response = await ApiClient.get(
+      Uri.parse('$baseUrl/pos/purchases/$purchaseId/pdf')
+          .replace(queryParameters: {if (thermal) 'paper': '80mm'}),
+      timeout: const Duration(seconds: 45),
+    );
+    if (response.statusCode != 200 ||
+        !(response.headers['content-type'] ?? '').contains('pdf')) {
+      await ApiException.decodeAsync(response);
+      throw const ApiException('تعذر تحميل ملف الفاتورة للطباعة.');
+    }
+    return (response.bodyBytes, response.headers['x-print-paper'] ?? 'a4');
   }
 }
