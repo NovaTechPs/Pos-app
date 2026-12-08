@@ -2215,14 +2215,14 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       if (query == null || query.trim().isEmpty || !mounted) return;
     }
     try {
-      final currentId = SaleData.id(
-        _viewingInvoice?['id'] ?? _viewedInvoice?['id'],
-      );
+      final current = _viewingInvoice ?? _viewedInvoice;
+      final currentId = SaleData.id(current?['id']);
       final order = await _posService.fetchInvoice(
         _branchId,
         search: query?.trim(),
         before: search || next ? null : currentId,
         after: search || !next ? null : currentId,
+        current: search ? null : current,
       );
       if (!mounted) return;
       if (_viewingInvoice == null &&
@@ -2235,11 +2235,11 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     } catch (error) {
       if (mounted) {
         _showMessage(
-          search
-              ? 'تعذر العثور على الفاتورة: $error'
-              : error is ApiException &&
-                    error.message == PosService.latestInvoiceOffline
+          // Without the server the device's own message says what it keeps.
+          ApiClient.offline.value && error is ApiException
               ? error.message
+              : search
+              ? 'تعذر العثور على الفاتورة: $error'
               : 'لا توجد فاتورة ${next ? 'أحدث' : 'أقدم'}.',
           isError: true,
         );

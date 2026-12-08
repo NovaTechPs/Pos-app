@@ -141,9 +141,17 @@ class _SyncScreenState extends State<SyncScreen> {
         _branchId,
         results[1] as List,
       );
+      // The latest invoices, for «السابق / التالي» and search without internet.
+      var invoices = 0;
+      try {
+        invoices = await products.downloadRecentInvoices(_branchId);
+      } catch (_) {
+        /* Selling offline does not need them. */
+      }
       if (mounted && ApiClient.token == token) {
         setState(
-          () => _preparationMessage = 'نُزّلت الأصناف والعملاء والوردية المفتوحة. يمكنك الآن البيع دون اتصال باستخدام البيانات المحفوظة.',
+          () => _preparationMessage =
+              'نُزّلت الأصناف والعملاء والوردية المفتوحة${invoices > 0 ? ' وآخر $invoices فاتورة' : ''}. يمكنك الآن البيع دون اتصال باستخدام البيانات المحفوظة.',
         );
       }
     } catch (error) {

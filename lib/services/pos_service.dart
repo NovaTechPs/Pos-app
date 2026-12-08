@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
 import 'api_config.dart';
 
 import 'api_client.dart';
@@ -16,38 +21,237 @@ class PosService {
   String? _freshCatalogToken;
   static String get baseUrl => ApiConfig.baseUrl;
 
-  static const latestInvoiceOffline =
-      'لا يوجد اتصال بالخادم؛ تظهر آخر الفواتير بعد عودة الاتصال والمزامنة.';
+  /// How many invoices the device keeps for browsing without internet.
+  static const archiveLimit = 300;
 
+  /// Opens a saved invoice: the latest, the one [before] or [after] an id, or a [search].
+  /// Without the server (no internet or «العمل بدون إنترنت») it is taken from the invoices
+  /// kept on this device: those downloaded or opened online and the sales made here.
+  /// [current] is the invoice on screen, which a local sale (no server id) needs to move on.
   Future<Map<String, dynamic>> fetchInvoice(
     int branchId, {
     int? before,
     int? after,
     String? search,
+    Map<String, dynamic>? current,
   }) async {
-    final response = await ApiClient.get(
-      Uri.parse('$baseUrl/pos/invoices').replace(
-        queryParameters: {
-          'branch_id': '$branchId',
-          if (before != null) 'before': '$before',
-          if (after != null) 'after': '$after',
-          'search': ?search,
-        },
-      ),
-      cacheForOffline: true,
-    );
-    // A saved copy of «the latest invoice» can be days old: never show it as the latest.
-    if (response.headers['x-wasla-offline'] == 'true' &&
-        before == null &&
-        after == null &&
-        (search == null || search.isEmpty)) {
-      throw const ApiException(latestInvoiceOffline);
+    if (ApiClient.offline.value) {
+      return _archivedInvoice(
+        branchId,
+        current: current,
+        newer: after != null,
+        search: search,
+      );
+    }
+    final http.Response response;
+    try {
+      response = await ApiClient.get(
+        Uri.parse('$baseUrl/pos/invoices').replace(
+          queryParameters: {
+            'branch_id': '$branchId',
+            if (before != null) 'before': '$before',
+            if (after != null) 'after': '$after',
+            'search': ?search,
+          },
+        ),
+      );
+    } on http.ClientException {
+      return _archivedInvoice(
+        branchId,
+        current: current,
+        newer: after != null,
+        search: search,
+      );
+    } on TimeoutException {
+      return _archivedInvoice(
+        branchId,
+        current: current,
+        newer: after != null,
+        search: search,
+      );
     }
     final data = await ApiException.decodeAsync(response);
     if (data['order'] is! Map) {
       throw const ApiException('لا توجد فاتورة مطابقة.');
     }
-    return Map<String, dynamic>.from(data['order']);
+    final order = Map<String, dynamic>.from(data['order']);
+    try {
+      // Awaited, so two saves of the archive never overwrite each other.
+      await _remember(branchId, [order]);
+    } catch (_) {
+      /* The invoice still opens; it is just not kept for offline. */
+    }
+    return order;
+  }
+
+  /// Keeps the branch's newest invoices on the device, for browsing them without internet.
+  /// Returns how many were kept; an older server without the list keeps none.
+  Future<int> downloadRecentInvoices(int branchId) async {
+    final response = await ApiClient.get(
+      Uri.parse('$baseUrl/pos/invoices/recent')
+          .replace(queryParameters: {'branch_id': '$branchId', 'limit': '200'}),
+      timeout: const Duration(seconds: 60),
+    );
+    if (response.statusCode == 404) return 0;
+    final data = await ApiException.decodeAsync(response);
+    final orders = data['orders'];
+    if (orders is! List) {
+      throw const ApiException('تعذر قراءة الفواتير الأخيرة.');
+    }
+    final kept = [
+      for (final order in orders)
+        if (order is Map) Map<String, dynamic>.from(order),
+    ];
+    await _remember(branchId, kept);
+    return kept.length;
+  }
+
+  Uri _archiveUri(int branchId) =>
+      Uri.parse('$baseUrl/pos/invoices/archive')
+          .replace(queryParameters: {'branch_id': '$branchId'});
+
+  Future<List<Map<String, dynamic>>> _archive(int branchId) async {
+    final saved = await ApiClient.offlineStore?.cached(_archiveUri(branchId));
+    if (saved == null) return [];
+    final orders = (jsonDecode(saved['body'] as String) as Map)['orders'];
+    return [
+      if (orders is List)
+        for (final order in orders)
+          if (order is Map) Map<String, dynamic>.from(order),
+    ];
+  }
+
+  Future<void> _remember(
+    int branchId,
+    List<Map<String, dynamic>> orders,
+  ) async {
+    final store = ApiClient.offlineStore;
+    if (store == null || orders.isEmpty) return;
+    final byId = {
+      for (final order in await _archive(branchId)) '${order['id']}': order,
+    };
+    for (final order in orders) {
+      if (order['id'] != null) byId['${order['id']}'] = order;
+    }
+    final kept = byId.values.toList()
+      ..sort(
+        (a, b) => (_number(b['id']) ?? 0).compareTo(_number(a['id']) ?? 0),
+      );
+    await store.cache(
+      _archiveUri(branchId),
+      jsonEncode({'orders': kept.take(archiveLimit).toList()}),
+    );
+  }
+
+  static num? _number(Object? value) =>
+      value is num ? value : num.tryParse('${value ?? ''}');
+
+  /// A sale made on this device, in the shape of a server invoice.
+  static Map<String, dynamic>? _localSale(Map record, int branchId) {
+    if (record['endpoint'] != 'pos/orders' || record['status'] == 'rejected') {
+      return null;
+    }
+    final payload = record['payload'];
+    if (payload is! Map || '${payload['branch_id']}' != '$branchId') {
+      return null;
+    }
+    final order = Map<String, dynamic>.from(record['order'] as Map? ?? {});
+    if (order['items'] is! List || (order['items'] as List).isEmpty) {
+      final lines = record['items'];
+      if (lines is! List || lines.isEmpty) return null;
+      order['items'] = [
+        for (final line in lines)
+          if (line is Map)
+            {
+              'product_id': line['product_id'],
+              'name': line['name'],
+              'unit': line['unit'],
+              'quantity': line['quantity'],
+              'unit_price':
+                  (_number(line['price']) ?? 0) -
+                  (_number(line['discount']) ?? 0),
+              'is_gift': line['gift'] == true,
+            },
+      ];
+    }
+    order['created_at'] ??= record['created_at'];
+    order['customer_id'] ??= payload['customer_id'];
+    order['discount'] ??= payload['discount'];
+    order['notes'] ??= payload['notes'];
+    return order;
+  }
+
+  static String _key(Map order) => '${order['id'] ?? order['invoice_number']}';
+
+  Future<Map<String, dynamic>> _archivedInvoice(
+    int branchId, {
+    Map<String, dynamic>? current,
+    bool newer = false,
+    String? search,
+  }) async {
+    final byKey = <String, Map<String, dynamic>>{};
+    for (final order in await _archive(branchId)) {
+      byKey[_key(order)] = order;
+    }
+    final records = await ApiClient.offlineStore?.operations() ?? const [];
+    for (final record in records) {
+      final sale = _localSale(record, branchId);
+      // A synced sale is already in the archive under its server id.
+      if (sale != null) byKey.putIfAbsent(_key(sale), () => sale);
+    }
+    DateTime time(Map order) =>
+        DateTime.tryParse('${order['created_at']}')?.toUtc() ?? DateTime(2000);
+    final timeline = byKey.values.toList()
+      ..sort((a, b) {
+        final byTime = time(a).compareTo(time(b));
+        return byTime != 0
+            ? byTime
+            : (_number(a['id']) ?? 0).compareTo(_number(b['id']) ?? 0);
+      });
+    Map<String, dynamic> offlineCopy(Map<String, dynamic> order) => {
+      ...order,
+      // Changing or deleting an invoice needs the server.
+      'editable_in_pos': false,
+      'offline_copy': true,
+    };
+    final query = search?.trim().toLowerCase() ?? '';
+    if (query.isNotEmpty) {
+      final found = timeline.reversed
+          .where(
+            (order) =>
+                '${order['invoice_number']}'.toLowerCase() == query ||
+                '${order['id']}' == query,
+          )
+          .firstOrNull;
+      if (found == null) {
+        throw const ApiException(
+          'لا توجد فاتورة بهذا الرقم محفوظة على هذا الجهاز.',
+        );
+      }
+      return offlineCopy(found);
+    }
+    if (timeline.isEmpty) {
+      throw const ApiException(
+        'لا توجد فواتير محفوظة على هذا الجهاز بعد. جهّز العمل دون اتصال أثناء وجود الإنترنت.',
+      );
+    }
+    if (current == null) return offlineCopy(timeline.last);
+    var index = timeline.indexWhere((order) => _key(order) == _key(current));
+    if (index < 0) {
+      // Not kept here: move from its time.
+      final at = time(current);
+      index = newer
+          ? timeline.lastIndexWhere((order) => !time(order).isAfter(at))
+          : timeline.indexWhere((order) => !time(order).isBefore(at));
+      if (index < 0) index = newer ? -1 : timeline.length;
+    }
+    final target = index + (newer ? 1 : -1);
+    if (target < 0 || target >= timeline.length) {
+      throw ApiException(
+        'لا توجد فاتورة ${newer ? 'أحدث' : 'أقدم'} محفوظة على هذا الجهاز.',
+      );
+    }
+    return offlineCopy(timeline[target]);
   }
 
   Future<void> deleteInvoice(int id) async {

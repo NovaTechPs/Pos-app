@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/sale_data.dart';
 import '../services/api_client.dart';
+import '../services/pos_service.dart';
 import '../services/sync_service.dart';
 
 /// «العمل بدون إنترنت» outside the sync screen: a top-bar button on phones and narrow
@@ -13,6 +15,19 @@ class WorkOfflineToggle extends StatelessWidget {
   /// Turns working offline on or off. Turned off, the app checks the server and sends
   /// the invoices saved meanwhile; [whenSent] runs once that finished.
   static Future<void> set(bool enabled, {VoidCallback? whenSent}) async {
+    if (enabled && !ApiClient.workOffline.value && !ApiClient.offline.value) {
+      // Last chance to reach the server: keep the latest invoices for browsing offline.
+      final branch = SaleData.id(ApiClient.user?['branch_id']);
+      if (branch != null) {
+        try {
+          await PosService()
+              .downloadRecentInvoices(branch)
+              .timeout(const Duration(seconds: 15));
+        } catch (_) {
+          /* Working offline still starts; invoices opened before stay kept. */
+        }
+      }
+    }
     await ApiClient.setWorkOffline(enabled);
     if (enabled) return;
     unawaited(
