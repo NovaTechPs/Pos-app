@@ -82,6 +82,32 @@ void main() {
     await expectLater(UpdateService.check(quiet: false), throwsStateError);
   });
 
+  test('working offline says so instead of «server out of reach»', () async {
+    var calls = 0;
+    ApiClient.client = MockClient((_) async {
+      calls++;
+      return latest(71);
+    });
+    await ApiClient.setWorkOffline(true);
+    addTearDown(() => ApiClient.setWorkOffline(false));
+
+    expect(await UpdateService.check(), isNull);
+    await expectLater(
+      UpdateService.check(quiet: false),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          UpdateService.workingOfflineMessage,
+        ),
+      ),
+    );
+    expect(calls, 0);
+
+    await ApiClient.setWorkOffline(false);
+    expect((await UpdateService.check(quiet: false))?.build, 71);
+  });
+
   test(
     'the Windows updater runs its script with every path, once the app has closed',
     () async {

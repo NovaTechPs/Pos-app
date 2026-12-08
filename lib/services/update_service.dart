@@ -85,10 +85,18 @@ class UpdateService {
     return info.version;
   }
 
+  static const workingOfflineMessage =
+      'العمل بدون إنترنت مفعّل. أوقفه للتحقق من التحديثات.';
+
   /// Asks the server for a newer build. Never throws when [quiet]: no internet just means no update.
   static Future<AppUpdate?> check({bool quiet = true}) async {
     final name = platform;
     if (name == null || ApiClient.token == null) return null;
+    // Working offline refuses every request; say so instead of «تعذر الوصول إلى الخادم».
+    if (ApiClient.workOffline.value) {
+      if (quiet) return null;
+      throw StateError(workingOfflineMessage);
+    }
     try {
       final response = await ApiClient.get(
         Uri.parse('${ApiConfig.baseUrl}/app-update?platform=$name'),
