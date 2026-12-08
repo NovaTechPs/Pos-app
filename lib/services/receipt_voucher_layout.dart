@@ -15,6 +15,11 @@ abstract final class ReceiptVoucherLayout {
     required double? currentBalance,
     required String notes,
     required String cartSvg,
+    // A payment voucher (سند دفع / سند صرف) prints with its own title and wording.
+    String title = 'سند قبض',
+    String partyLabel = 'اسم الزبون',
+    String amountLabel = 'الدفعة المستلمة:',
+    bool showBalances = true,
   }) {
     const shade = PdfColor.fromInt(0xFFECECEC);
     pw.Widget text(String value, {double size = 10, PdfColor? color}) =>
@@ -117,7 +122,7 @@ abstract final class ReceiptVoucherLayout {
                 color: PdfColors.black,
                 borderRadius: pw.BorderRadius.circular(4),
               ),
-              child: text('سند قبض', size: 19, color: PdfColors.white),
+              child: text(title, size: 19, color: PdfColors.white),
             ),
             pw.Expanded(child: pw.Divider(thickness: .8)),
           ],
@@ -141,12 +146,13 @@ abstract final class ReceiptVoucherLayout {
         rule(),
         pw.Padding(
           padding: const pw.EdgeInsets.symmetric(horizontal: 4),
-          child: text('اسم الزبون:  $customer', size: 12),
+          child: text('$partyLabel:  $customer', size: 12),
         ),
-        balance('الرصيد السابق:', previousBalance),
-        balance('الدفعة المستلمة:', amount, outlined: true),
-        balance('الرصيد بعد الدفعة:', currentBalance, shaded: true),
-        if (currentBalance != null && currentBalance < 0)
+        if (showBalances) balance('الرصيد السابق:', previousBalance),
+        balance(amountLabel, amount, outlined: true),
+        if (showBalances)
+          balance('الرصيد بعد الدفعة:', currentBalance, shaded: true),
+        if (showBalances && currentBalance != null && currentBalance < 0)
           pw.Padding(
             padding: const pw.EdgeInsets.only(top: 3),
             child: text('الرصيد السالب لصالح صاحب الحساب', size: 8),

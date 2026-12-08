@@ -259,6 +259,10 @@ abstract final class ReceiptBuilder {
                 currentBalance: currentBalance,
                 notes: '${order['notes'] ?? ''}'.trim(),
                 cartSvg: cartIcon,
+                title: '${order['document_title'] ?? 'سند قبض'}',
+                partyLabel: '${order['party_label'] ?? 'اسم الزبون'}',
+                amountLabel: '${order['amount_label'] ?? 'الدفعة المستلمة:'}',
+                showBalances: order['show_balances'] != false,
               )
             // The invoice follows the web receipt: store, thanks, title, then
             // number / date / time, the lines table, framed totals, a barcode

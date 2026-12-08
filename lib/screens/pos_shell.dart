@@ -18,6 +18,7 @@ import 'sales_history_screen.dart';
 import 'wholesale_screen.dart';
 import 'customer_visits_screen.dart';
 import 'invoice_status_screen.dart';
+import 'payment_voucher_screen.dart';
 import 'wholesale_receipt_screen.dart';
 import 'sync_screen.dart';
 import 'update_screen.dart';
@@ -210,6 +211,8 @@ class _PosShellState extends State<PosShell> {
           'فاتورة مبيعات': SalesInvoiceScreen(user: widget.user),
           'فاتورة مشتريات': PurchaseScreen(user: widget.user),
           'سند قبض مستقل': WholesaleReceiptScreen(user: widget.user),
+          'سند دفع': PaymentVoucherScreen(user: widget.user),
+          'سند صرف': PaymentVoucherScreen(user: widget.user, expense: true),
           'قائمة الزيارات': CustomerVisitsScreen(user: widget.user),
           'سجل الفواتير': SalesHistoryScreen(user: widget.user),
           'مرتجعات المبيعات': ReturnsScreen(
@@ -698,6 +701,8 @@ class _PosShellState extends State<PosShell> {
       [
         ('التقارير', Icons.bar_chart_outlined),
         ('سند قبض مستقل', Icons.receipt_long_outlined),
+        ('سند دفع', Icons.payments_outlined),
+        ('سند صرف', Icons.money_off_outlined),
         ('شؤون الموظف', Icons.badge_outlined),
       ],
     ),

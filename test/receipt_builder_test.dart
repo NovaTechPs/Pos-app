@@ -217,6 +217,33 @@ void main() {
           return ByteData.sublistView(await File(path).readAsBytes());
         });
   });
+  test(
+    'a payment voucher prints with its own title, with and without balances',
+    () async {
+      for (final supplier in [true, false]) {
+        final bytes = await ReceiptBuilder.build(
+          order: {
+            'type': 'receipt',
+            'document_title': supplier ? 'سند دفع' : 'سند صرف',
+            'invoice_number': 'PAY-1',
+            'customer_name': supplier ? 'مورد' : 'مصروف: كهرباء',
+            'party_label': supplier ? 'اسم المورد' : 'البيان',
+            'amount_label': 'المبلغ المدفوع:',
+            'show_balances': supplier,
+            'amount': 120,
+            'total': 120,
+            if (supplier) 'current_balance': 380,
+            if (supplier) 'previous_balance': 500,
+            'created_at': '2026-12-08T10:00:00',
+            'store_name': 'craze',
+          },
+          items: const [],
+          cashierName: 'x',
+        );
+        expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+      }
+    },
+  );
   test('invoice display preserves server numbers and shortens legacy local references only', () {
     const old = 'OFF-6BC8612D-8D4E-4C4D-803E-44FAD2F29D93';
     final local = InvoiceReference.display({
