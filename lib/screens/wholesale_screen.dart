@@ -1965,19 +1965,1029 @@ class _WholesaleScreenState extends State<WholesaleScreen>
       ),
   ]);
 
+  // ───────────────── Wide Windows layout: the web «مبيعات الجملة» page ─────────────────
+
+  /// Wide windows lay the page out as the web: the products on one side and the
+  /// invoice beside them, so nothing needs scrolling to reach the totals.
+  bool get _wide =>
+      !widget.salesInvoice && MediaQuery.sizeOf(context).width >= 1280;
+
+  static const _zinc50 = Color(0xFFFAFAFA);
+  static const _zinc100 = Color(0xFFF4F4F5);
+  static const _zinc200 = Color(0xFFE4E4E7);
+  static const _zinc400 = Color(0xFFA1A1AA);
+  static const _zinc500 = Color(0xFF71717A);
+  static const _zinc800 = Color(0xFF27272A);
+  static const _indigo = Color(0xFF4F46E5);
+  static const _rose = Color(0xFFE11D48);
+  static const _emerald = Color(0xFF059669);
+
+  BoxDecoration get _webCard => BoxDecoration(
+    color: Colors.white,
+    border: Border.all(color: _zinc200),
+    borderRadius: BorderRadius.circular(16),
+    boxShadow: const [BoxShadow(color: Color(0x0D000000), blurRadius: 2)],
+  );
+
+  InputDecoration _webInput({String? hint, Widget? prefix}) => InputDecoration(
+    hintText: hint,
+    isDense: true,
+    filled: true,
+    fillColor: Colors.white,
+    prefixIcon: prefix,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Color(0xFFD4D4D8)),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Color(0xFFD4D4D8)),
+    ),
+  );
+
+  Widget _wideLayout() => ColoredBox(
+    color: _zinc100,
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(flex: 7, child: _webProducts()),
+          const SizedBox(width: 12),
+          Expanded(flex: 5, child: _webInvoice()),
+        ],
+      ),
+    ),
+  );
+
+  Widget _webProducts() {
+    // As on the web, products are listed for what was searched, 16 to a page.
+    final products = _search.trim().isEmpty
+        ? const <dynamic>[]
+        : _catalogIndex.search(_search, null);
+    const pageSize = 16;
+    final pages = (products.length / pageSize).ceil().clamp(1, 1000000);
+    final page = _page.clamp(0, pages - 1);
+    final visible = products.skip(page * pageSize).take(pageSize).toList();
+    final branch = widget.user['branch']?['name'] ?? widget.user['branch_name'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: _webCard,
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('wholesale-search'),
+                  controller: _searchController,
+                  focusNode: _searchFocus,
+                  autofocus: true,
+                  enabled: !_locked,
+                  onChanged: _scanInput,
+                  onSubmitted: _scanExact,
+                  onEditingComplete: () {},
+                  decoration: _webInput(
+                    hint: 'ابحث باسم الصنف أو امسح الباركود ثم Enter...',
+                    prefix: const Icon(Icons.search, color: _zinc400),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: _zinc100,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.storefront, size: 16, color: _zinc500),
+                    const SizedBox(width: 6),
+                    Text(
+                      '${branch ?? 'غير محدد'}',
+                      style: const TextStyle(fontSize: 12, color: _zinc500),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Container(
+            key: const ValueKey('wholesale-products-section'),
+            decoration: _webCard,
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'أصناف الجملة',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
+                          ),
+                          Text(
+                            'اختر الصنف لإضافته إلى الفاتورة. الكمية محدودة بمخزون الفرع.',
+                            style: TextStyle(fontSize: 12, color: _zinc500),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_search.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _searchController.clear();
+                          _search = '';
+                          _page = 0;
+                        }),
+                        child: const Text('مسح البحث'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: visible.isEmpty
+                      ? Container(
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: const Color(0xFFD4D4D8)),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            _search.trim().isEmpty
+                                ? 'ابدأ بالبحث عن صنف أو امسح الباركود.'
+                                : 'لا توجد أصناف مطابقة للبحث.',
+                            key: const ValueKey('wholesale-search-hint'),
+                            style: const TextStyle(color: _zinc400),
+                          ),
+                        )
+                      : GridView.builder(
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 4,
+                                mainAxisExtent: 112,
+                                mainAxisSpacing: 10,
+                                crossAxisSpacing: 10,
+                              ),
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) => _webProductCard(
+                            Map<String, dynamic>.from(visible[index]),
+                          ),
+                        ),
+                ),
+                if (pages > 1)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        onPressed: page > 0
+                            ? () => setState(() => _page = page - 1)
+                            : null,
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                      Text('${page + 1} / $pages'),
+                      IconButton(
+                        onPressed: page + 1 < pages
+                            ? () => setState(() => _page = page + 1)
+                            : null,
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _webProductCard(Map<String, dynamic> product) {
+    final stock = number(product['stock_quantity']);
+    final enabled = !_locked && (_service.allowNegativeStock || stock > 0);
+    final stockText = stock == stock.roundToDouble()
+        ? '${stock.toInt()}'
+        : stock.toStringAsFixed(2);
+    return Opacity(
+      opacity: enabled ? 1 : .5,
+      child: Material(
+        color: _zinc50,
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: _zinc200),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('wholesale-product-${product['id']}'),
+          onTap: enabled ? () => _addProduct(product) : null,
+          hoverColor: Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Text(
+                    '${product['name']}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: _zinc800,
+                    ),
+                  ),
+                ),
+                const Divider(height: 12, color: _zinc200),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'سعر الجملة',
+                            style: TextStyle(fontSize: 10, color: _zinc400),
+                          ),
+                          Text(
+                            money(product['price']),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: _indigo,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        const Text(
+                          'المخزون',
+                          style: TextStyle(fontSize: 10, color: _zinc400),
+                        ),
+                        Text(
+                          stockText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: stock <= 0 ? _rose : _emerald,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _smallButton(
+    String label,
+    VoidCallback? onPressed, {
+    Key? key,
+    bool filled = false,
+  }) => filled
+      ? FilledButton(
+          key: key,
+          onPressed: onPressed,
+          style: FilledButton.styleFrom(
+            backgroundColor: _indigo,
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            visualDensity: VisualDensity.compact,
+          ),
+          child: Text(label, style: const TextStyle(fontSize: 12)),
+        )
+      : TextButton(
+          key: key,
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+            foregroundColor: _zinc800,
+            backgroundColor: _zinc100,
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            visualDensity: VisualDensity.compact,
+          ),
+          child: Text(label, style: const TextStyle(fontSize: 12)),
+        );
+
+  Widget _webLabel(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 12, color: Color(0xFF52525B)),
+    ),
+  );
+
+  Widget _webInvoice() {
+    final busy = _saving || CheckoutService.needsReview(_record);
+    final invoice = _invoice;
+    // A Material surface, so the checkbox and buttons paint their ink on the panel.
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: _zinc200),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'فاتورة مبيعات جملة',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        'مستقلة عن الشيفتات',
+                        style: TextStyle(fontSize: 12, color: _zinc500),
+                      ),
+                    ],
+                  ),
+                ),
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _smallButton(
+                      'سند قبض',
+                      busy ? null : _addCustomerPayment,
+                      key: const Key('wholesale-receipt'),
+                    ),
+                    _smallButton(
+                      'فاتورة سابقة',
+                      busy ? null : () => _browse(),
+                      key: const Key('wholesale-previous-invoice'),
+                    ),
+                    _smallButton(
+                      'فاتورة جديدة',
+                      busy ? null : _newInvoice,
+                      key: const Key('wholesale-new-invoice'),
+                    ),
+                    IconButton(
+                      tooltip: 'تحديث الأصناف والزبائن',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: busy ? null : () => _loadData(),
+                      icon: const Icon(Icons.refresh, size: 18),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: _zinc200),
+          if (invoice != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Container(
+                key: const Key('wholesale-old-invoice'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: _zinc50,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'فاتورة سابقة ${invoice['invoice_number'] ?? ''}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      flex: 3,
+                      child: Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _smallButton(
+                            'السابق',
+                            busy || _previousId == null
+                                ? null
+                                : () => _browse({'id': _previousId!}),
+                            key: const Key('wholesale-browse-previous'),
+                          ),
+                          _smallButton(
+                            'التالي',
+                            busy || _nextId == null
+                                ? null
+                                : () => _browse({'id': _nextId!}),
+                            key: const Key('wholesale-browse-next'),
+                          ),
+                          _smallButton('بحث', busy ? null : _searchInvoice),
+                          _smallButton(
+                            _linkedReceipt == null
+                                ? 'سند الفاتورة'
+                                : 'السند ${money(_linkedReceiptAmount)}',
+                            busy ? null : _editLinkedReceipt,
+                            key: const Key('wholesale-invoice-receipt'),
+                          ),
+                          _smallButton(
+                            'طباعة',
+                            busy ? null : () => _print(invoice),
+                          ),
+                          if (_readOnly)
+                            _smallButton(
+                              'تعديل',
+                              busy
+                                  ? null
+                                  : () {
+                                      _editing = true;
+                                      _changed();
+                                    },
+                              key: const Key('wholesale-edit'),
+                              filled: true,
+                            )
+                          else ...[
+                            const Text(
+                              'وضع التعديل',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFD97706),
+                              ),
+                            ),
+                            _smallButton(
+                              'إلغاء',
+                              busy
+                                  ? null
+                                  : () => _browse({'id': invoice['id']}),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _webCustomer(),
+                  const SizedBox(height: 12),
+                  _webCart(),
+                  const SizedBox(height: 12),
+                  _webDiscountAndMethod(),
+                  const SizedBox(height: 12),
+                  _webTotals(),
+                  const SizedBox(height: 12),
+                  _webPayment(),
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('wholesale-notes'),
+                    controller: _notesController,
+                    enabled: !_locked,
+                    minLines: 2,
+                    maxLines: 2,
+                    decoration: _webInput(hint: 'ملاحظات الفاتورة...'),
+                    onChanged: (_) => _changed(),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: const Text(
+                      'إرسال PDF عبر واتساب للزبون بعد الحفظ',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: _whatsapp,
+                    onChanged: _locked
+                        ? null
+                        : (v) => setState(() => _whatsapp = v!),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          key: const Key('wholesale-save'),
+                          onPressed: _locked || _cart.isEmpty
+                              ? null
+                              : () => _save(),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                          child: BusyButtonContent(
+                            busy: _saving && !_savingWithPrint,
+                            icon: Icons.save,
+                            label: 'حفظ الفاتورة',
+                            busyLabel: 'جارٍ الحفظ...',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton(
+                          key: const Key('wholesale-save-print'),
+                          onPressed: _locked || _cart.isEmpty
+                              ? null
+                              : () => _save(print: true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _indigo,
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                          child: BusyButtonContent(
+                            busy: _saving && _savingWithPrint,
+                            icon: Icons.print,
+                            label: 'حفظ وطباعة',
+                            busyLabel: 'جارٍ الحفظ...',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_lastSaved != null && invoice == null)
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () => _print(_lastSaved!),
+                          child: const Text('طباعة آخر فاتورة'),
+                        ),
+                        TextButton(
+                          onPressed: () => _print(_lastSaved!, share: true),
+                          child: const Text('مشاركة آخر فاتورة'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _webCustomer() {
+    final customer = _customer;
+    final direction = customer?['type'] == 'supplier' ? -1 : 1;
+    var previous = number(customer?['current_balance']);
+    if (_editing && _customerId == SaleData.id(_invoice?['customer_id'])) {
+      previous -=
+          direction *
+          (number(_invoice?['total']) -
+              number(
+                _invoice?['collected_amount'] ?? _invoice?['paid_amount'],
+              ));
+    }
+    return Column(
+      key: const ValueKey('wholesale-customer-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _webLabel('الزبون')),
+            if (_customerId != null && !_locked)
+              InkWell(
+                onTap: () {
+                  _customerId = null;
+                  _changed();
+                },
+                child: const Text(
+                  'إزالة',
+                  style: TextStyle(fontSize: 12, color: _rose),
+                ),
+              ),
+          ],
+        ),
+        IgnorePointer(
+          ignoring: _locked,
+          child: CustomerPicker(
+            customers: _customers,
+            onRefresh: _refreshCustomersForPicker,
+            value: _customerId,
+            placeholder: 'زبون عابر',
+            clearable: true,
+            onChanged: (value) {
+              _customerId = value;
+              _changed();
+            },
+          ),
+        ),
+        if (customer != null)
+          Container(
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _zinc50,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _readOnly ? 'رصيد الزبون' : 'الرصيد السابق',
+                    style: const TextStyle(fontSize: 12, color: _zinc500),
+                  ),
+                ),
+                Text(
+                  '${money(previous)} ₪',
+                  key: const Key('wholesale-previous-balance'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: previous > 0 ? _rose : _emerald,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _webCart() => Container(
+    key: const ValueKey('wholesale-cart-section'),
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height * .38,
+    ),
+    decoration: BoxDecoration(
+      border: Border.all(color: _zinc200),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_belowCostLines.isNotEmpty)
+          Container(
+            key: const ValueKey('wholesale-below-cost-notice'),
+            color: const Color(0xFFFFF1F2),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Text(
+              'أقل من التكلفة: ${_belowCostLines.map((row) => row['name']).join('، ')}',
+              style: const TextStyle(
+                color: _rose,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        if (_cart.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 48),
+            child: Text(
+              'لم تتم إضافة أي أصناف.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _zinc400),
+            ),
+          )
+        else
+          Flexible(
+            child: ListView.separated(
+              key: const ValueKey('wholesale-items-table-scroll'),
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              itemCount: _cart.length,
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, color: _zinc100),
+              itemBuilder: (context, index) => _cartLine(_cart[index]),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _cartLine(Map<String, dynamic> row) => WholesaleCartLine(
+    key: ValueKey('wholesale-cart-line-${row['id']}'),
+    id: SaleData.id(row['id']) ?? 0,
+    name: '${row['name']}',
+    price: number(row['price']),
+    quantity: number(row['quantity']),
+    minimum: number(row['min_wholesale_quantity']) > 0
+        ? number(row['min_wholesale_quantity'])
+        : 1,
+    available: _available(row),
+    allowNegative: _service.allowNegativeStock,
+    enabled: !_locked,
+    onChanged: (price, quantity) {
+      row['price'] = price;
+      row['quantity'] = quantity;
+      _changed();
+    },
+    onValidity: (valid) {
+      final id = SaleData.id(row['id']) ?? 0;
+      if (valid) {
+        _invalidLines.remove(id);
+      } else {
+        _invalidLines.add(id);
+      }
+    },
+    onRemove: () {
+      _invalidLines.remove(SaleData.id(row['id']) ?? 0);
+      _cart.remove(row);
+      _changed();
+    },
+    onHistory: () => _priceHistory(row),
+  );
+
+  Widget _webDiscountAndMethod() => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _webLabel('الخصم'),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('wholesale-discount'),
+                    controller: _discountController,
+                    enabled: !_locked,
+                    textDirection: TextDirection.ltr,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: _webInput(),
+                    onChanged: (_) => _changed(),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                SizedBox(
+                  width: 76,
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey('discount-type-$_discountType'),
+                    initialValue: _discountType,
+                    decoration: _webInput(),
+                    items: const [
+                      DropdownMenuItem(value: 'fixed', child: Text('₪')),
+                      DropdownMenuItem(value: 'percentage', child: Text('%')),
+                    ],
+                    onChanged: _locked
+                        ? null
+                        : (v) {
+                            _discountType = v!;
+                            _changed();
+                          },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _webLabel('طريقة الدفع'),
+            DropdownButtonFormField<String>(
+              key: ValueKey('method-$_paymentMethod'),
+              initialValue: _paymentMethod,
+              isExpanded: true,
+              decoration: _webInput(),
+              items: const [
+                DropdownMenuItem(value: 'cash', child: Text('نقداً')),
+                DropdownMenuItem(value: 'card', child: Text('بطاقة')),
+                DropdownMenuItem(
+                  value: 'bank_transfer',
+                  child: Text('تحويل بنكي'),
+                ),
+                DropdownMenuItem(value: 'cheque', child: Text('شيك')),
+              ],
+              onChanged: _locked || _invoice != null
+                  ? null
+                  : (v) {
+                      _paymentMethod = v!;
+                      _changed();
+                    },
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _webTotals() => Container(
+    key: const ValueKey('wholesale-summary-section'),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: _zinc50,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'الإجمالي قبل الخصم',
+                style: TextStyle(color: _zinc500),
+              ),
+            ),
+            Text(money(_subtotal), key: const Key('wholesale-subtotal')),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            const Expanded(
+              child: Text('الخصم', style: TextStyle(color: _zinc500)),
+            ),
+            Text(
+              '- ${money(_discount)}',
+              key: const Key('wholesale-discount-amount'),
+              style: const TextStyle(color: _rose),
+            ),
+          ],
+        ),
+        const Divider(height: 16, color: _zinc200),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'الصافي',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+              ),
+            ),
+            Text(
+              '${money(_total)} ₪',
+              key: const Key('wholesale-total'),
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: _indigo,
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _webPayment() {
+    final canPay = !_locked && _invoice == null;
+    final remaining = _total - _paid;
+    void pay(double amount) {
+      _paidController.text = money(amount > _total ? _total : amount);
+      _changed();
+    }
+
+    Widget quick(String label, double amount, {bool full = false}) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: OutlinedButton(
+          onPressed: canPay ? () => pay(amount) : null,
+          style: OutlinedButton.styleFrom(
+            backgroundColor: full ? const Color(0xFFEEF2FF) : _zinc50,
+            foregroundColor: full ? const Color(0xFF4338CA) : _zinc800,
+            side: BorderSide(color: full ? const Color(0xFFC7D2FE) : _zinc200),
+            minimumSize: const Size(0, 34),
+            padding: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+        ),
+      ),
+    );
+
+    return Column(
+      key: const ValueKey('wholesale-payment-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _webLabel('المبلغ المدفوع')),
+            InkWell(
+              onTap: canPay ? () => pay(_total) : null,
+              child: const Text(
+                'دفع كامل',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _indigo,
+                ),
+              ),
+            ),
+          ],
+        ),
+        TextField(
+          key: const Key('wholesale-paid'),
+          controller: _paidController,
+          enabled: canPay,
+          textDirection: TextDirection.ltr,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          decoration: _webInput(hint: '0.00'),
+          onChanged: (_) => _changed(),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            quick('50', 50),
+            quick('100', 100),
+            quick('200', 200),
+            quick('كامل', _total, full: true),
+          ],
+        ),
+        if (_invoice != null)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+              'عدّل المدفوع من «سند الفاتورة» أعلى الفاتورة.',
+              style: TextStyle(fontSize: 11, color: _zinc500),
+            ),
+          ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'المتبقي على الحساب',
+                style: TextStyle(fontSize: 12, color: _zinc500),
+              ),
+            ),
+            Text(
+              '${money(remaining)} ₪',
+              key: const Key('wholesale-remaining'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: remaining > 0 ? _rose : _emerald,
+              ),
+            ),
+          ],
+        ),
+        if (_paid > _total + .005 && _customerId != null)
+          Text(
+            'الزيادة ${money(_paid - _total)} تسدد الرصيد أو تصبح رصيداً للزبون.',
+            style: const TextStyle(fontSize: 11, color: _zinc500),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
     child: Scaffold(
-      appBar: AppBar(
-        title: Text(widget.salesInvoice ? 'فاتورة مبيعات' : 'مبيعات الجملة'),
-        actions: [
-          IconButton(
-            onPressed: _saving ? null : () => _loadData(),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
+      // Wide windows carry the title and refresh in the invoice panel, as the web.
+      appBar: _wide
+          ? null
+          : AppBar(
+              title: Text(
+                widget.salesInvoice ? 'فاتورة مبيعات' : 'مبيعات الجملة',
+              ),
+              actions: [
+                IconButton(
+                  onPressed: _saving ? null : () => _loadData(),
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -2016,27 +3026,30 @@ class _WholesaleScreenState extends State<WholesaleScreen>
                           'تحديث خادم الجملة مطلوب لتفعيل الحفظ والوظائف الجديدة.',
                         ),
                       ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1100),
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.all(8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _customerPanel(),
-                                _catalog(),
-                                _cartPanel(),
-                                _summaryPanel(),
-                                _paymentPanel(),
-                              ],
+                    if (_wide)
+                      Expanded(child: _wideLayout())
+                    else
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1100),
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.all(8),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _customerPanel(),
+                                  _catalog(),
+                                  _cartPanel(),
+                                  _summaryPanel(),
+                                  _paymentPanel(),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
                 if (_saving)

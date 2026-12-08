@@ -374,7 +374,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  for (final width in [320.0, 1440.0]) {
+  for (final width in [320.0, 1024.0]) {
     testWidgets('wholesale layout and save work at width $width', (
       tester,
     ) async {
@@ -427,6 +427,67 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  testWidgets('wide Windows lays wholesale out like the web page and saves', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(home: WholesaleScreen(user: user)),
+    );
+    await tester.pumpAndSettle();
+    // The products sit beside the invoice (on the right in Arabic), as on the web.
+    final products = tester.getRect(
+      find.byKey(const ValueKey('wholesale-products-section')),
+    );
+    final cart = tester.getRect(
+      find.byKey(const ValueKey('wholesale-cart-section')),
+    );
+    expect(products.left, greaterThan(cart.right));
+    expect(find.text('فاتورة مبيعات جملة'), findsOneWidget);
+    expect(find.text('ابدأ بالبحث عن صنف أو امسح الباركود.'), findsOneWidget);
+    for (final key in [
+      'wholesale-customer-section',
+      'wholesale-cart-section',
+      'wholesale-summary-section',
+      'wholesale-payment-section',
+    ]) {
+      expect(find.byKey(ValueKey(key)), findsOneWidget);
+    }
+    await tester.enterText(find.byKey(const Key('wholesale-search')), 'تجريبي');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('سعر الجملة'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('wholesale-product-1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('wholesale-discount')), '1');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('wholesale-total'))).data,
+      '9.00 ₪',
+    );
+    // «كامل» pays the whole net amount; nothing stays on the account.
+    await tester.tap(find.text('كامل'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('wholesale-remaining'))).data,
+      '0.00 ₪',
+    );
+    await tester.ensureVisible(find.byKey(const Key('wholesale-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('wholesale-save')));
+    await tester.pumpAndSettle();
+    expect(submittedPath, endsWith('/wholesale/orders'));
+    expect(submitted?['items'][0]['price'], 10);
+    expect(submitted?['paid_amount'], 9);
+    expect(submitted?['discount_amount'], 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('a phone barcode scan opens the add window with quantity first', (
     tester,
