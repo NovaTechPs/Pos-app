@@ -92,7 +92,8 @@ class UpdateService {
     try {
       final response = await ApiClient.get(
         Uri.parse('${ApiConfig.baseUrl}/app-update?platform=$name'),
-        timeout: const Duration(seconds: 15),
+        // A sleeping server (Render) can take ~20 s to wake after a deploy or idle time.
+        timeout: const Duration(seconds: 45),
       );
       if (response.statusCode != 200) {
         throw StateError('تعذر التحقق من التحديثات (${response.statusCode}).');
