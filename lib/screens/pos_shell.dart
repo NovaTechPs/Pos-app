@@ -12,6 +12,7 @@ import 'dashboard_screen.dart';
 import 'employee_screen.dart';
 import 'pos_screen.dart';
 import 'purchase_screen.dart';
+import 'sales_invoice_screen.dart';
 import 'returns_screen.dart';
 import 'sales_history_screen.dart';
 import 'wholesale_screen.dart';
@@ -205,10 +206,8 @@ class _PosShellState extends State<PosShell> {
           'لوحة التحكم': DashboardScreen(user: widget.user),
           'التقارير': ReportsScreen(user: widget.user),
           'مبيعات الجملة': WholesaleScreen(user: widget.user),
-          'فاتورة مبيعات': WholesaleScreen(
-            user: widget.user,
-            salesInvoice: true,
-          ),
+          // Laid out and saved as the web «فواتير المبيعات» page.
+          'فاتورة مبيعات': SalesInvoiceScreen(user: widget.user),
           'فاتورة مشتريات': PurchaseScreen(user: widget.user),
           'سند قبض مستقل': WholesaleReceiptScreen(user: widget.user),
           'قائمة الزيارات': CustomerVisitsScreen(user: widget.user),
