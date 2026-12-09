@@ -1717,13 +1717,12 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         product: product,
         price: price,
         customerName: customer?['name']?.toString(),
-        loadHistory: customerId == null
-            ? null
-            : () => WholesaleService().priceHistory(
-                _branchId,
-                customerId,
-                SaleData.id(product['id'])!,
-              ),
+        hasCustomer: customerId != null,
+        loadHistory: () => WholesaleService().priceHistory(
+          _branchId,
+          customerId,
+          SaleData.id(product['id'])!,
+        ),
       ),
     );
     if (!mounted || selection == null || customerId != _selectedCustomerId) {

@@ -5,7 +5,7 @@ import 'package:waslapos_app/widgets/product_add_dialog.dart';
 void main() {
   Future<void> open(
     WidgetTester tester, {
-    Future<List<dynamic>> Function()? history,
+    Future<PriceHistory> Function()? history,
     ValueChanged<ProductSelection?>? result,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -110,15 +110,28 @@ void main() {
   ) async {
     await open(
       tester,
-      history: () async => [
-        {'unit_price': 40, 'created_at': '2026-01-01'},
-        {'unit_price': 60, 'created_at': '2026-11-09'},
-      ],
+      history: () async => PriceHistory.fromJson({
+        'history': [
+          {'unit_price': 40, 'created_at': '2026-01-01'},
+          {'unit_price': 60, 'created_at': '2026-11-09'},
+        ],
+        'sales': [
+          {
+            'unit_price': 55,
+            'created_at': '2026-12-01',
+            'customer_name': 'زبون آخر',
+          },
+        ],
+      }),
     );
-    await tester.tap(find.text('آخر سعر بيع لهذا الزبون'));
+    await tester.tap(find.text('أسعار البيع'));
     await tester.pumpAndSettle();
-    expect(find.text('₪ 60.00'), findsOneWidget);
-    await tester.tap(find.text('استخدام هذا السعر'));
+    // This customer's prices, newest first, then every customer's.
+    expect(find.text('أسعار البيع لهذا الزبون'), findsOneWidget);
+    expect(find.text('أسعار البيع لكل الزبائن'), findsOneWidget);
+    expect(find.text('₪ 40.00'), findsOneWidget);
+    expect(find.textContaining('زبون آخر'), findsOneWidget);
+    await tester.tap(find.text('₪ 60.00'));
     await tester.pumpAndSettle();
     expect(find.text('60.00'), findsNWidgets(2)); // price and total
     expect(find.text('إضافة إلى الفاتورة'), findsOneWidget);
@@ -161,11 +174,64 @@ void main() {
     },
   );
 
+  testWidgets('the price icon puts the last sale price in directly', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      history: () async => PriceHistory.fromJson({
+        'history': [
+          {'unit_price': 40, 'created_at': '2026-01-01'},
+          {'unit_price': 60, 'created_at': '2026-11-09'},
+        ],
+        'sales': [
+          {
+            'unit_price': 55,
+            'created_at': '2026-12-01',
+            'customer_name': 'زبون آخر',
+          },
+        ],
+      }),
+    );
+    await tester.tap(find.byKey(const Key('add-product-last-price')));
+    await tester.pumpAndSettle();
+    String text(String key) =>
+        tester.widget<TextFormField>(find.byKey(Key(key))).controller!.text;
+    expect(text('add-product-price'), '60.00');
+    expect(text('add-product-total'), '60.00');
+    // No second window: the price changed in place.
+    expect(find.text('استخدام هذا السعر'), findsNothing);
+  });
+
+  testWidgets('the price icon explains when there is no last price', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      history: () async => PriceHistory.fromJson({'history': [], 'sales': []}),
+    );
+    await tester.tap(find.byKey(const Key('add-product-last-price')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('لا توجد مبيعات سابقة لهذا الصنف لهذا الزبون'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('إغلاق').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const Key('add-product-price')))
+          .controller!
+          .text,
+      '65.00',
+    );
+  });
+
   testWidgets('history explains missing customer and network failure', (
     tester,
   ) async {
     await open(tester);
-    await tester.tap(find.text('آخر سعر بيع لهذا الزبون'));
+    await tester.tap(find.text('أسعار البيع'));
     await tester.pumpAndSettle();
     expect(find.text('اختر الزبون أولاً لعرض آخر سعر بيع له'), findsOneWidget);
   });

@@ -1,5 +1,6 @@
 import 'api_exception.dart';
 import '../models/sale_data.dart';
+import '../widgets/price_history_dialog.dart';
 
 import 'api_client.dart';
 
@@ -27,15 +28,16 @@ class WholesaleService {
     return ApiException.decode(await ApiClient.get(uri));
   }
 
-  Future<List<dynamic>> priceHistory(
+  /// The product's sale prices to [customerId] (when given) and to every customer.
+  Future<PriceHistory> priceHistory(
     int branchId,
-    int customerId,
+    int? customerId,
     int productId,
   ) async {
     final uri = Uri.parse('$baseUrl/wholesale/price-history').replace(
       queryParameters: {
         'branch_id': '$branchId',
-        'customer_id': '$customerId',
+        'customer_id': ?customerId?.toString(),
         'product_id': '$productId',
       },
     );
@@ -43,7 +45,7 @@ class WholesaleService {
     if (data['history'] is! List) {
       throw const ApiException('تعذر قراءة سجل الأسعار.');
     }
-    return data['history'] as List;
+    return PriceHistory.fromJson(data);
   }
 
   Future<Map<String, dynamic>> updateInvoiceReceipt({

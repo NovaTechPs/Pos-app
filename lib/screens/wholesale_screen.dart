@@ -423,13 +423,13 @@ class _WholesaleScreenState extends State<WholesaleScreen>
         available: _service.allowNegativeStock
             ? null
             : _available(product) - number(existing?['quantity']),
-        loadHistory: customerId == null
-            ? null
-            : () => _service.priceHistory(
-                _branchId,
-                customerId,
-                SaleData.id(product['id'])!,
-              ),
+        customerName: _customer?['name']?.toString(),
+        hasCustomer: customerId != null,
+        loadHistory: () => _service.priceHistory(
+          _branchId,
+          customerId,
+          SaleData.id(product['id'])!,
+        ),
       ),
     );
     if (!mounted || selection == null || _locked || customerId != _customerId) {
@@ -633,66 +633,26 @@ class _WholesaleScreenState extends State<WholesaleScreen>
     }
   }
 
+  /// The cart line's 🕘: this customer's and every customer's sale prices.
   Future<void> _priceHistory(Map<String, dynamic> item) async {
-    if (_customerId == null) {
-      _message('اختر العميل لعرض آخر أسعار البيع له');
+    final customerId = _customerId;
+    final selected = await showPriceHistory(
+      context,
+      productName: '${item['name']}',
+      customerName: _customer?['name']?.toString(),
+      hasCustomer: customerId != null,
+      canApply: !_locked,
+      load: () => _service.priceHistory(
+        _branchId,
+        customerId,
+        SaleData.id(item['id'])!,
+      ),
+    );
+    if (!mounted || selected == null || _locked || customerId != _customerId) {
       return;
     }
-    try {
-      final rows = await _service.priceHistory(
-        _branchId,
-        _customerId!,
-        SaleData.id(item['id'])!,
-      );
-      if (!mounted) return;
-      await showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        isScrollControlled: true,
-        builder: (ctx) => SafeArea(
-          child: SizedBox(
-            height: 420,
-            child: Column(
-              children: [
-                Text(
-                  'آخر أسعار ${item['name']}',
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-                if (rows.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(30),
-                    child: Text('لا توجد مبيعات سابقة لهذا العميل'),
-                  ),
-                Expanded(
-                  child: ListView(
-                    children: rows
-                        .map<Widget>(
-                          (r) => ListTile(
-                            title: Text(
-                              'السعر ${money(r['unit_price'])} • الكمية ${r['quantity']}',
-                            ),
-                            subtitle: Text('${r['created_at']}'),
-                            trailing: _locked ? null : const Icon(Icons.check),
-                            onTap: _locked
-                                ? null
-                                : () {
-                                    item['price'] = number(r['unit_price']);
-                                    _changed();
-                                    Navigator.pop(ctx);
-                                  },
-                          ),
-                        )
-                        .toList(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    } catch (e) {
-      _message(e);
-    }
+    item['price'] = selected;
+    _changed();
   }
 
   List<Map<String, dynamic>> _receiptItems(Map<String, dynamic> order) =>
@@ -848,8 +808,9 @@ class _WholesaleScreenState extends State<WholesaleScreen>
         }
         final whatsapp = _whatsapp;
         _lastSaved = order;
-        // The next invoice is usually for the same customer; ✕ returns it to cash.
-        _reset(keepCustomer: true);
+        // Wholesale: the next invoice is usually for the same customer; ✕ returns it to
+        // cash. The phone sales invoice starts the next one without a customer.
+        _reset(keepCustomer: !widget.salesInvoice);
         _message(
           result['queued'] == true
               ? 'حُفظت ${widget.salesInvoice ? 'فاتورة المبيعات' : 'فاتورة الجملة'} ${order['invoice_number']} على الجهاز دون إنترنت، وستُرسل تلقائيًا عند عودة الاتصال.'

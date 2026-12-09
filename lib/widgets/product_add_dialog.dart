@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models/sale_data.dart';
+import 'price_history_dialog.dart';
+
+export 'price_history_dialog.dart' show PriceHistory, showPriceHistory;
 
 class ProductSelection {
   const ProductSelection(this.price, this.quantity);
@@ -61,6 +64,7 @@ class ProductAddDialog extends StatefulWidget {
     required this.price,
     required this.loadHistory,
     this.customerName,
+    this.hasCustomer = true,
     this.minimum = 1,
     this.available,
   });
@@ -68,7 +72,10 @@ class ProductAddDialog extends StatefulWidget {
   final double price, minimum;
   final double? available;
   final String? customerName;
-  final Future<List<dynamic>> Function()? loadHistory;
+
+  /// False when no customer is chosen: only every customer's prices are shown.
+  final bool hasCustomer;
+  final Future<PriceHistory> Function()? loadHistory;
   @override
   State<ProductAddDialog> createState() => _ProductAddDialogState();
 }
@@ -140,89 +147,46 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
     super.dispose();
   }
 
-  Future<void> _history() async {
-    final future = widget.loadHistory?.call();
-    final selected = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          'آخر سعر بيع${widget.customerName == null ? '' : ' — ${widget.customerName}'}',
-        ),
-        content: SizedBox(
-          width: 360,
-          child: future == null
-              ? const Text('اختر الزبون أولاً لعرض آخر سعر بيع له')
-              : FutureBuilder<List<dynamic>>(
-                  future: future,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(
-                          heightFactor: 1,
-                          child: CircularProgressIndicator(),
-                        ),
-                      );
-                    }
-                    if (snapshot.hasError) {
-                      return const Text(
-                        'تعذر تحميل آخر سعر بيع. تحقق من الاتصال وحاول مجدداً.',
-                      );
-                    }
-                    final rows = (snapshot.data ?? []).whereType<Map>().toList()
-                      ..sort(
-                        (a, b) => '${b['created_at'] ?? ''}'.compareTo(
-                          '${a['created_at'] ?? ''}',
-                        ),
-                      );
-                    if (rows.isEmpty) {
-                      return const Text(
-                        'لا توجد مبيعات سابقة لهذا الصنف لهذا الزبون',
-                      );
-                    }
-                    final row = rows.first;
-                    final last = SaleData.number(row['unit_price']);
-                    if (last == null || last < 0) {
-                      return const Text('سعر البيع السابق غير صالح');
-                    }
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text('${widget.product['name']}'),
-                        Text(
-                          '₪ ${last.toStringAsFixed(2)}',
-                          textDirection: TextDirection.ltr,
-                          style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text('التاريخ: ${row['created_at'] ?? '—'}'),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(ctx, last),
-                          child: const Text('استخدام هذا السعر'),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('إغلاق'),
-          ),
-        ],
-      ),
-    );
-    if (mounted && selected != null) {
-      setState(() {
-        _price.text = selected.toStringAsFixed(2);
-        _syncTotal();
-      });
+  bool _loadingLast = false;
+
+  /// No loader (or no customer) still opens the window, which says why.
+  Future<PriceHistory> _load() =>
+      widget.loadHistory?.call() ??
+      Future.value(const PriceHistory(customer: [], all: []));
+
+  /// «آخر سعر» under the price: puts this customer's last sale price straight into the
+  /// field. With no customer, no sale or no connection, the prices window opens.
+  Future<void> _useLastPrice() async {
+    if (_loadingLast) return;
+    if (widget.loadHistory == null || !widget.hasCustomer) return _history();
+    setState(() => _loadingLast = true);
+    double? last;
+    try {
+      last = (await _load()).lastCustomerPrice;
+    } catch (_) {
+      last = null;
     }
+    if (!mounted) return;
+    setState(() => _loadingLast = false);
+    if (last == null) return _history();
+    _applyPrice(last);
+  }
+
+  void _applyPrice(double value) => setState(() {
+    _price.text = value.toStringAsFixed(2);
+    _syncTotal();
+  });
+
+  /// This customer's and every customer's sale prices; a tapped row sets the price.
+  Future<void> _history() async {
+    final selected = await showPriceHistory(
+      context,
+      productName: '${widget.product['name']}',
+      customerName: widget.customerName,
+      hasCustomer: widget.hasCustomer && widget.loadHistory != null,
+      load: _load,
+    );
+    if (mounted && selected != null) _applyPrice(selected);
   }
 
   void _stepQuantity(int delta) {
@@ -416,13 +380,13 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
                           decimal: true,
                         ),
                         style: const TextStyle(fontSize: 22, color: ink),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'السعر',
                           prefixText: '₪',
-                          border: OutlineInputBorder(
+                          border: const OutlineInputBorder(
                             borderRadius: BorderRadius.all(Radius.circular(18)),
                           ),
-                          contentPadding: EdgeInsets.symmetric(
+                          contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12,
                             vertical: 18,
                           ),
@@ -471,13 +435,58 @@ class _ProductAddDialogState extends State<ProductAddDialog> {
                     ),
                   ],
                 ),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
-                    onPressed: _history,
-                    icon: const Icon(Icons.history),
-                    label: const Text('آخر سعر بيع لهذا الزبون'),
-                  ),
+                const SizedBox(height: 10),
+                // «آخر سعر» under the price puts this customer's last price in
+                // directly; «أسعار البيع» under the total opens every price.
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        key: const Key('add-product-last-price'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFE4F6E8),
+                          foregroundColor: green,
+                          minimumSize: const Size.fromHeight(48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: _useLastPrice,
+                        icon: _loadingLast
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.history),
+                        label: const Text(
+                          'آخر سعر',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: _history,
+                        icon: const Icon(Icons.list_alt),
+                        label: const Text(
+                          'أسعار البيع',
+                          style: TextStyle(fontSize: 16),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 Directionality(
