@@ -279,7 +279,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                 maxLines: 2,
               ),
               const SizedBox(height: 16),
-              Text('القيمة التقديرية: ${_preview.toStringAsFixed(2)} ر.س'),
+              Text('القيمة التقديرية: ${_preview.toStringAsFixed(2)} ₪'),
               const Text(
                 'يحدد الخادم المبلغ المسترد نقداً وتخفيض المديونية بناءً على مدفوعات الفاتورة.',
               ),

@@ -9,6 +9,7 @@ import 'package:waslapos_app/screens/invoice_status_screen.dart';
 import 'package:waslapos_app/screens/wholesale_screen.dart';
 import 'package:waslapos_app/screens/printer_settings_screen.dart';
 import 'package:waslapos_app/screens/pos_shell.dart';
+import 'package:waslapos_app/screens/returns_screen.dart';
 import 'package:waslapos_app/screens/pos_screen.dart';
 import 'package:waslapos_app/screens/wholesale_receipt_screen.dart';
 import 'package:waslapos_app/services/api_client.dart';
@@ -255,8 +256,8 @@ void main() {
       expect(find.byType(WholesaleScreen), findsNothing);
       await tester.tap(find.text('فتح قسم'));
       await tester.pumpAndSettle();
-      // Four departments and the updates page.
-      expect(find.byType(PopupMenuItem<String>), findsNWidgets(5));
+      // Five departments and the updates page.
+      expect(find.byType(PopupMenuItem<String>), findsNWidgets(6));
       expect(find.text('التحديثات'), findsWidgets);
       // In the menu and among the home page sections.
       expect(find.text('التقارير'), findsNWidgets(2));
@@ -310,6 +311,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('إعدادات الطابعات'), findsNothing);
     expect(find.byType(PrinterSettingsScreen), findsNothing);
+    // Sales returns open from the phone too (menu and home page).
+    expect(find.text('مرتجعات المبيعات'), findsWidgets);
+    await tester.tap(find.text('مرتجعات المبيعات').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(ReturnsScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });
@@ -365,10 +372,10 @@ void main() {
     expect(submittedPath, endsWith('/pos/orders'));
     expect(submitted?['total_amount'], 10);
     expect(submitted?['paid_amount'], 0);
-    // The new empty invoice keeps the same customer.
+    // The new empty invoice on the phone starts without the customer.
     expect(find.text('0 أصناف'), findsOneWidget);
-    expect(find.text('مورد تجريبي'), findsOneWidget);
-    expect(find.text('عميل نقدي / عابر'), findsNothing);
+    expect(find.text('مورد تجريبي'), findsNothing);
+    expect(find.text('عميل نقدي / عابر'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
@@ -753,6 +760,9 @@ void main() {
         expect(patches, isEmpty);
         expect(submitted?['paid_amount'], 7);
       }
+      // The phone sales invoice starts the next one without the customer.
+      expect(find.text('عميل نقدي / عابر'), findsOneWidget);
+      expect(find.text('عميل تجريبي'), findsNothing);
       expect(find.text('اختلاف في الدفعة المسجلة'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

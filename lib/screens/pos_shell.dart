@@ -195,6 +195,10 @@ class _PosShellState extends State<PosShell> {
           ),
           // Phones pick their paired Bluetooth printer on the first print.
           'سند قبض مستقل': WholesaleReceiptScreen(user: widget.user),
+          'مرتجعات المبيعات': ReturnsScreen(
+            user: widget.user,
+            branchId: int.tryParse('${widget.user['branch_id']}') ?? 0,
+          ),
           'حالة الفواتير': const InvoiceStatusScreen(),
           'التقارير': ReportsScreen(user: widget.user),
           _updates: const UpdateScreen(),
