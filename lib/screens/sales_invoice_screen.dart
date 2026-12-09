@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../widgets/invoice_pin_dialog.dart';
+
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 
@@ -615,8 +618,18 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       false;
 
   /// «السابقة»/«التالية» walk saved invoices; «استعلام» opens one by its id.
-  Future<void> _browse({bool next = false, int? id}) async {
+  /// Leaving a new invoice for a previous one needs the employee's code.
+  Future<bool> _unlockPrevious() async =>
+      _viewing != null || await unlockPreviousInvoices(context, widget.user);
+
+  Future<void> _browse({
+    bool next = false,
+    int? id,
+    bool unlocked = false,
+  }) async {
     if (_saving) return;
+    if (!unlocked && !await _unlockPrevious()) return;
+    if (!mounted) return;
     final current = _savedId;
     if (next && current == null) {
       _message('لا توجد فاتورة مبيعات أحدث.');
@@ -648,6 +661,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   /// «استعلام عن فواتير المبيعات السابقة», as the web dialog.
   Future<void> _openSearch() async {
     if (_saving) return;
+    if (!await _unlockPrevious() || !mounted) return;
     final picked = await showDialog<int>(
       context: context,
       builder: (context) => _InvoiceSearchDialog(
@@ -655,7 +669,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       ),
     );
     if (picked == null || !mounted) return;
-    await _browse(id: picked);
+    await _browse(id: picked, unlocked: true);
   }
 
   void _show(Map<String, dynamic> invoice) {

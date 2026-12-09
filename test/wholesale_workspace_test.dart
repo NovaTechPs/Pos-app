@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:waslapos_app/services/invoice_pin.dart';
 import 'package:waslapos_app/screens/invoice_status_screen.dart';
 import 'package:waslapos_app/screens/wholesale_screen.dart';
 import 'package:waslapos_app/screens/printer_settings_screen.dart';
@@ -41,6 +42,9 @@ Future<void> tapProduct(WidgetTester tester) async {
 }
 
 void main() {
+  // The employee's code has its own tests (invoice_pin_test.dart).
+  setUpAll(() => InvoicePin.skipForTests = true);
+  tearDownAll(() => InvoicePin.skipForTests = false);
   TestWidgetsFlutterBinding.ensureInitialized();
   const user = <String, dynamic>{
     'id': 1,
@@ -769,6 +773,39 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  testWidgets('a previous invoice opens only with the employee code', (
+    tester,
+  ) async {
+    InvoicePin.skipForTests = false;
+    addTearDown(() => InvoicePin.skipForTests = true);
+    await InvoicePin.remember(user, {
+      'salt': 's',
+      'hash': InvoicePin.hash('s', '2468'),
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: WholesaleScreen(user: user, salesInvoice: true)),
+    );
+    await tester.pumpAndSettle();
+    await openMenu(tester, 'آخر فاتورة');
+    await tester.pumpAndSettle();
+    expect(find.text('الفواتير السابقة'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('invoice-pin')), '1111');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إلغاء').last);
+    await tester.pumpAndSettle();
+    expect(find.text('فاتورة W-8'), findsNothing);
+    await openMenu(tester, 'آخر فاتورة');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('invoice-pin')), '2468');
+    await tester.pumpAndSettle();
+    expect(find.text('فاتورة W-8'), findsOneWidget);
+    // Moving between previous invoices does not ask again.
+    expect(find.text('الفواتير السابقة'), findsNothing);
+    await InvoicePin.remember(user, null);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('sales invoices browse and edit through the sales API', (
     tester,

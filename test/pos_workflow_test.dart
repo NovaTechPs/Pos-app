@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:waslapos_app/services/invoice_pin.dart';
 import 'package:waslapos_app/widgets/missing_barcode_dialog.dart';
 import 'package:waslapos_app/screens/pos_screen.dart';
 import 'package:waslapos_app/screens/pos_shell.dart';
@@ -38,6 +39,9 @@ void testDesktopWidgets(String description, WidgetTesterCallback callback) {
 }
 
 void main() {
+  // The employee's code has its own tests (invoice_pin_test.dart).
+  setUpAll(() => InvoicePin.skipForTests = true);
+  tearDownAll(() => InvoicePin.skipForTests = false);
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   tearDown(() => ApiClient.client.close());

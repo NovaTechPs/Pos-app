@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/sale_data.dart';
 import '../services/api_client.dart';
+import '../services/invoice_pin.dart';
 import '../services/pos_service.dart';
 import '../services/sync_service.dart';
 
@@ -18,6 +19,9 @@ class WorkOfflineToggle extends StatelessWidget {
     if (enabled && !ApiClient.workOffline.value && !ApiClient.offline.value) {
       // Last chance to reach the server: keep the latest invoices for browsing offline.
       final branch = SaleData.id(ApiClient.user?['branch_id']);
+      // And the manager's latest code for opening them.
+      final user = ApiClient.user;
+      if (user != null) await InvoicePin.refresh(user);
       if (branch != null) {
         try {
           await PosService()

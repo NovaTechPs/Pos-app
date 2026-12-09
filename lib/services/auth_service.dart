@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
 import 'api_config.dart';
+import 'invoice_pin.dart';
 
 class AuthService {
   static String get baseUrl => ApiConfig.baseUrl;
@@ -32,6 +33,10 @@ class AuthService {
           'today_attendance': data['today_attendance'],
         };
         await ApiClient.saveSession(token: data['token'], session: session);
+        // The manager's code for previous invoices, kept for checking offline.
+        if (data['user'] is Map) {
+          await InvoicePin.remember(data['user'], data['invoice_pin']);
+        }
         return {
           'success': true,
           'user': data['user'],

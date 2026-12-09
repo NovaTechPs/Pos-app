@@ -6,12 +6,16 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:waslapos_app/services/invoice_pin.dart';
 import 'package:waslapos_app/screens/sales_invoice_screen.dart';
 import 'package:waslapos_app/services/api_client.dart';
 
 /// «فاتورة مبيعات» on Windows: the web sales invoice, saved online, kept on the device
 /// offline, browsed, edited, settled, printed and deleted.
 void main() {
+  // The employee's code has its own tests (invoice_pin_test.dart).
+  setUpAll(() => InvoicePin.skipForTests = true);
+  tearDownAll(() => InvoicePin.skipForTests = false);
   TestWidgetsFlutterBinding.ensureInitialized();
   const user = <String, dynamic>{'id': 1, 'tenant_id': 1, 'branch_id': 3};
   Map<String, dynamic>? sent;

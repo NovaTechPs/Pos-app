@@ -5,6 +5,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/invoice_pin_dialog.dart';
+
 import '../services/customer_service.dart';
 import '../services/pos_service.dart';
 import '../services/wholesale_service.dart';
@@ -531,6 +533,12 @@ class _WholesaleScreenState extends State<WholesaleScreen>
 
   Future<void> _browse([Map<String, Object> query = const {}]) async {
     if (_saving || CheckoutService.needsReview(_record)) return;
+    // Leaving a new invoice for a previous one needs the employee's code.
+    if (_invoice == null &&
+        !await unlockPreviousInvoices(context, widget.user)) {
+      return;
+    }
+    if (!mounted) return;
     if (!_readOnly &&
         _cart.isNotEmpty &&
         !await _confirm(

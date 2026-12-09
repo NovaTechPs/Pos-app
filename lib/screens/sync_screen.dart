@@ -4,6 +4,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../services/invoice_pin.dart';
+
 import '../services/api_client.dart';
 import '../widgets/work_offline_toggle.dart';
 import '../services/printer_service.dart';
@@ -143,6 +145,8 @@ class _SyncScreenState extends State<SyncScreen> {
       );
       // The latest invoices, for «السابق / التالي» and search without internet.
       var invoices = 0;
+      final user = ApiClient.user;
+      if (user != null) await InvoicePin.refresh(user);
       try {
         invoices = await products.downloadRecentInvoices(_branchId);
       } catch (_) {

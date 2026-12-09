@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../widgets/invoice_pin_dialog.dart';
+
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
@@ -2182,6 +2185,12 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     String? searchText,
   }) async {
     if (_isCheckingOut || _isRepricing) return;
+    // Leaving a new sale for a previous invoice needs the employee's code.
+    if (_viewingInvoice == null &&
+        !await unlockPreviousInvoices(context, widget.user)) {
+      return;
+    }
+    if (!mounted) return;
     String? query = searchText;
     if (searchText != null) {
       search = true;
