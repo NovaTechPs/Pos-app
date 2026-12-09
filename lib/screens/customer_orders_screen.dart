@@ -178,7 +178,10 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
     if (saved == true) unawaited(_load());
   }
 
-  Future<void> _convert(Map<String, dynamic> order) async {
+  Future<void> _convert(
+    Map<String, dynamic> order, {
+    bool availableOnly = false,
+  }) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => Scaffold(
@@ -190,6 +193,7 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
             products: widget.products,
             customers: widget.customers,
             customerOrder: order,
+            availableOnly: availableOnly,
           ),
         ),
       ),
@@ -296,11 +300,12 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
                     ),
                   ],
                 ),
-                if (order['invoice_number'] != null)
+                if ((order['invoices'] as List? ?? const []).isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      'فاتورة رقم ${order['invoice_number']}',
+                      'فواتيرها: ${[for (final invoice in order['invoices'] as List) invoice['invoice_number']].join('، ')}',
+                      key: const Key('order-invoices'),
                       style: const TextStyle(
                         color: _Wp.success,
                         fontWeight: FontWeight.w800,
@@ -337,6 +342,15 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
               onPressed: () => Navigator.pop(context, 'edit'),
               child: const Text('تعديل'),
             ),
+          if (order['convertible'] == true &&
+              (int.tryParse('${order['short_lines'] ?? 0}') ?? 0) > 0 &&
+              (int.tryParse('${order['available_lines'] ?? 0}') ?? 0) > 0)
+            OutlinedButton(
+              key: const Key('order-convert-available'),
+              style: OutlinedButton.styleFrom(foregroundColor: _Wp.success),
+              onPressed: () => Navigator.pop(context, 'convert-available'),
+              child: const Text('فوترة المتوفر فقط'),
+            ),
           if (order['convertible'] == true)
             FilledButton.icon(
               key: const Key('order-convert'),
@@ -354,6 +368,8 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
         await _openEditor(order);
       case 'convert':
         await _convert(order);
+      case 'convert-available':
+        await _convert(order, availableOnly: true);
       default:
         await _setStatus(order, action);
     }
@@ -361,6 +377,11 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
 
   Widget _detailLine(Map<String, dynamic> line, bool open) {
     final short = SaleData.number(line['short']) ?? 0;
+    final delivered = SaleData.number(line['delivered']) ?? 0;
+    final remaining =
+        SaleData.number(line['remaining']) ??
+        SaleData.number(line['quantity']) ??
+        0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -373,7 +394,12 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
                   '${line['name']} × ${_qty(SaleData.number(line['quantity']) ?? 0)}',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
-                if (open)
+                if (delivered > 0)
+                  Text(
+                    'فُوتر ${_qty(delivered)} — الباقي ${_qty(remaining)}',
+                    style: const TextStyle(fontSize: 12, color: _Wp.muted),
+                  ),
+                if (open && remaining > 0)
                   Text(
                     short > 0
                         ? 'ناقص ${_qty(short)} — المتوفر ${_qty(SaleData.number(line['available']) ?? 0)}'

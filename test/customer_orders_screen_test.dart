@@ -17,6 +17,7 @@ void main() {
   Map<String, dynamic>? sentInvoice;
   String? sentStatus;
   var serverUp = true;
+  late List<Map<String, dynamic>> listed;
 
   http.Response json(Object data, [int code = 200]) => http.Response.bytes(
     utf8.encode(jsonEncode(data)),
@@ -61,6 +62,7 @@ void main() {
     sentInvoice = null;
     sentStatus = null;
     serverUp = true;
+    listed = [ready];
     ApiClient.client = MockClient((request) async {
       if (!serverUp) throw http.ClientException('no route');
       final path = request.url.path;
@@ -98,10 +100,7 @@ void main() {
         }, 201);
       }
       if (path.endsWith('/pos/customer-orders')) {
-        return json({
-          'orders': [ready],
-          'ready_count': 1,
-        });
+        return json({'orders': listed, 'ready_count': 1});
       }
       if (path.endsWith('/pos/customer-orders/12/status')) {
         sentStatus = '${jsonDecode(request.body)['status']}';
@@ -249,4 +248,51 @@ void main() {
     expect(sentStatus, 'processing');
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    '«فوترة المتوفر فقط» invoices what is in stock and shows what was invoiced',
+    (tester) async {
+      listed = [
+        {
+          ...ready,
+          'status': 'waiting',
+          'status_label': 'بانتظار البضاعة',
+          'short_lines': 1,
+          'available_lines': 1,
+          'partly_invoiced': true,
+          'invoices': [
+            {'id': 30, 'invoice_number': 'A3-30'},
+          ],
+          'items': [
+            {
+              'product_id': 1,
+              'name': 'إبريق شاي',
+              'quantity': 10,
+              'price': 9,
+              'total': 90,
+              'delivered': 2,
+              'remaining': 8,
+              'available': 4,
+              'short': 4,
+            },
+          ],
+        },
+      ];
+      await show(tester, const CustomerOrdersScreen(user: user));
+      await tester.tap(find.byKey(const ValueKey('order-12')));
+      await tester.pumpAndSettle();
+      expect(find.text('فُوتر 2 — الباقي 8'), findsOne);
+      expect(find.text('فواتيرها: A3-30'), findsOne);
+      await tester.tap(find.byKey(const Key('order-convert-available')));
+      await tester.pumpAndSettle();
+      final quantity = find.byKey(const ValueKey('sales-line-1-quantity'));
+      // Only the 4 in stock of the 8 left.
+      expect(tester.widget<TextField>(quantity).controller!.text, '4');
+      await tester.tap(find.byKey(const Key('sales-save')));
+      await tester.pumpAndSettle();
+      expect(sentInvoice?['customer_order_id'], 12);
+      expect(sentInvoice?['items'][0]['quantity'], 4);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

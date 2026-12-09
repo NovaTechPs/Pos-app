@@ -33,6 +33,7 @@ class SalesInvoiceScreen extends StatefulWidget {
     this.customers,
     this.printPdf,
     this.customerOrder,
+    this.availableOnly = false,
   });
 
   final Map<String, dynamic> user;
@@ -40,6 +41,9 @@ class SalesInvoiceScreen extends StatefulWidget {
   /// A «طلبية» to turn into this invoice: its customer and lines fill the new invoice,
   /// saving it closes the order, and the screen then returns to the orders list.
   final Map<String, dynamic>? customerOrder;
+
+  /// «فوترة المتوفر»: only what is in stock now of each line; the rest stays on the order.
+  final bool availableOnly;
   final SalesInvoiceService? invoices;
   final WholesaleService? products;
   final CustomerService? customers;
@@ -237,6 +241,17 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     for (final raw in order['items'] as List? ?? const []) {
       final item = Map<String, dynamic>.from(raw as Map);
       final product = products[SaleData.id(item['product_id'])] ?? const {};
+      // What is left of the line (earlier invoices took the rest).
+      final remaining =
+          SaleData.number(item['remaining']) ??
+          SaleData.number(item['quantity']) ??
+          0;
+      final quantity = widget.availableOnly
+          ? (remaining < (SaleData.number(item['available']) ?? 0)
+                ? remaining
+                : SaleData.number(item['available']) ?? 0)
+          : remaining;
+      if (quantity <= 0) continue;
       _lines.add({
         'product_id': SaleData.id(item['product_id']),
         'name': '${item['name'] ?? product['name'] ?? 'صنف'}',
@@ -244,7 +259,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
             item['product_number'] ??
             product['product_number'] ??
             item['product_id'],
-        'quantity': _round(SaleData.number(item['quantity']) ?? 0),
+        'quantity': _round(quantity),
         'bonus': 0.0,
         'price': SaleData.number(item['price']) ?? 0.0,
         'cost': SaleData.number(product['cost_price']),
