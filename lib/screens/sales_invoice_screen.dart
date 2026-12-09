@@ -32,9 +32,14 @@ class SalesInvoiceScreen extends StatefulWidget {
     this.products,
     this.customers,
     this.printPdf,
+    this.customerOrder,
   });
 
   final Map<String, dynamic> user;
+
+  /// A «طلبية» to turn into this invoice: its customer and lines fill the new invoice,
+  /// saving it closes the order, and the screen then returns to the orders list.
+  final Map<String, dynamic>? customerOrder;
   final SalesInvoiceService? invoices;
   final WholesaleService? products;
   final CustomerService? customers;
@@ -119,6 +124,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
 
   /// The saved invoice last shown, kept while it is edited (number, receipts, paid).
   Map<String, dynamic>? _saved;
+
+  /// The «طلبية» the new invoice is made from, closed with it on the server.
+  int? _customerOrderId;
 
   int get _branchId =>
       int.tryParse(widget.user['branch_id']?.toString() ?? '') ?? 0;
@@ -207,6 +215,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         _canReceipt = setup['can_create_receipt'] != false;
         _taxPercent.text = _trim(SaleData.number(setup['tax_percent']) ?? 16);
         _loading = false;
+        final order = widget.customerOrder;
+        if (order != null && _customerOrderId == null) _fillFromOrder(order);
       });
       _nameFocus.requestFocus();
     } catch (error) {
@@ -217,6 +227,38 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         });
       }
     }
+  }
+
+  /// Fills the new invoice with the order's customer and lines, at the prices agreed.
+  void _fillFromOrder(Map<String, dynamic> order) {
+    final products = {for (final p in _products) SaleData.id(p['id']): p};
+    _customerOrderId = SaleData.id(order['id']);
+    _customerId = SaleData.id(order['customer_id']);
+    for (final raw in order['items'] as List? ?? const []) {
+      final item = Map<String, dynamic>.from(raw as Map);
+      final product = products[SaleData.id(item['product_id'])] ?? const {};
+      _lines.add({
+        'product_id': SaleData.id(item['product_id']),
+        'name': '${item['name'] ?? product['name'] ?? 'صنف'}',
+        'product_number':
+            item['product_number'] ??
+            product['product_number'] ??
+            item['product_id'],
+        'quantity': _round(SaleData.number(item['quantity']) ?? 0),
+        'bonus': 0.0,
+        'price': SaleData.number(item['price']) ?? 0.0,
+        'cost': SaleData.number(product['cost_price']),
+        'discount': 0.0,
+        'stock':
+            SaleData.number(product['stock_quantity']) ??
+            SaleData.number(item['available']),
+      });
+    }
+    final notes = '${order['notes'] ?? ''}'.trim();
+    _notes.text = [
+      'طلبية ${order['reference'] ?? ''}',
+      if (notes.isNotEmpty) notes,
+    ].join('\n');
   }
 
   static int _partyRank(dynamic party) => switch ('${(party as Map)['type']}') {
@@ -514,6 +556,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
 
   void _clearInvoice() {
     setState(() {
+      _customerOrderId = null;
       _lines.clear();
       _viewing = null;
       _saved = null;
@@ -909,6 +952,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         'branch_id': _branchId,
         'customer_id': _customerId,
         'order_id': ?editing,
+        if (editing == null) 'customer_order_id': ?_customerOrderId,
         'invoice_date': _day(_date),
         'items': [
           for (final line in _lines)
@@ -958,6 +1002,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       }
       final saved = Map<String, dynamic>.from(result['order'] as Map);
       final queued = result['queued'] == true;
+      // Made from a «طلبية»: back to the orders once the invoice is saved (and printed).
+      final fromOrder = _customerOrderId != null && editing == null;
       unawaited(_refreshParties());
       if (keepOpen) return queued ? null : saved;
       _clearInvoice();
@@ -979,6 +1025,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
             'items': saved['items'] ?? payload['items'],
           });
         }
+      }
+      if (fromOrder && mounted && widget.customerOrder != null) {
+        await Navigator.of(context).maybePop(true);
       }
       return queued ? null : saved;
     } catch (error) {

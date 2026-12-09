@@ -17,6 +17,7 @@ import 'returns_screen.dart';
 import 'sales_history_screen.dart';
 import 'wholesale_screen.dart';
 import 'customer_visits_screen.dart';
+import 'customer_orders_screen.dart';
 import 'invoice_status_screen.dart';
 import 'payment_voucher_screen.dart';
 import 'wholesale_receipt_screen.dart';
@@ -193,6 +194,9 @@ class _PosShellState extends State<PosShell> {
             user: widget.user,
             salesInvoice: true,
           ),
+          // Orders for a customer's next visit, sent as an invoice once prepared.
+          'طلبية جديدة': CustomerOrderEditor(user: widget.user),
+          'الطلبيات': CustomerOrdersScreen(user: widget.user),
           // Phones pick their paired Bluetooth printer on the first print.
           'سند قبض مستقل': WholesaleReceiptScreen(user: widget.user),
           'مرتجعات المبيعات': ReturnsScreen(
@@ -213,6 +217,8 @@ class _PosShellState extends State<PosShell> {
           'مبيعات الجملة': WholesaleScreen(user: widget.user),
           // Laid out and saved as the web «فواتير المبيعات» page.
           'فاتورة مبيعات': SalesInvoiceScreen(user: widget.user),
+          'طلبية جديدة': CustomerOrderEditor(user: widget.user),
+          'الطلبيات': CustomerOrdersScreen(user: widget.user),
           'فاتورة مشتريات': PurchaseScreen(user: widget.user),
           'سند قبض مستقل': WholesaleReceiptScreen(user: widget.user),
           'سند دفع': PaymentVoucherScreen(user: widget.user),
@@ -693,6 +699,8 @@ class _PosShellState extends State<PosShell> {
       [
         ('نقطة البيع', Icons.calculate_outlined),
         ('فاتورة مبيعات', Icons.receipt_outlined),
+        ('طلبية جديدة', Icons.post_add_outlined),
+        ('الطلبيات', Icons.assignment_outlined),
         ('مبيعات الجملة', Icons.local_shipping_outlined),
         ('مرتجعات المبيعات', Icons.undo_rounded),
         ('فاتورة مشتريات', Icons.download_outlined),
