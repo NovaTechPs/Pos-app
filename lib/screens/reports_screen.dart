@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/report_filters.dart';
 import '../services/report_center_service.dart';
+import '../widgets/statement_document_dialog.dart';
 
 /// The web «مركز التقارير» in the app: report groups, the same filters per report,
 /// quick periods, totals, notes and a paged table, loaded from the server.
@@ -652,6 +653,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         .whereType<Map>()
         .toList();
     final rows = (result['rows'] as List? ?? const []).whereType<List>();
+    // Statement rows open their invoice or voucher: one entry per row, or null.
+    final documents = result['documents'] is List
+        ? result['documents'] as List
+        : const [];
     final summary = (result['summary'] as List? ?? const []).whereType<Map>();
     final notes = (result['notes'] as List? ?? const []).map((n) => '$n');
     final page = int.tryParse('${result['page']}') ?? _page;
@@ -722,6 +727,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             scrollDirection: Axis.horizontal,
             child: DataTable(
               key: const Key('report-table'),
+              showCheckboxColumn: false,
               headingRowColor: const WidgetStatePropertyAll(Color(0xFFF1F5F9)),
               headingRowHeight: 92,
               columns: [
@@ -768,13 +774,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
               ],
               rows: [
-                for (final row in rows.where(_matchesColumnSearch))
-                  DataRow(
-                    cells: [
-                      for (var i = 0; i < columns.length; i++)
-                        DataCell(Text(i < row.length ? '${row[i]}' : '—')),
-                    ],
-                  ),
+                for (final (index, row) in rows.indexed)
+                  if (_matchesColumnSearch(row))
+                    DataRow(
+                      key: ValueKey('report-row-$index'),
+                      onSelectChanged:
+                          index < documents.length && documents[index] is Map
+                          ? (_) => showStatementDocument(
+                              context,
+                              () => widget.service.statementDocument(
+                                documents[index] as Map,
+                              ),
+                            )
+                          : null,
+                      cells: [
+                        for (var i = 0; i < columns.length; i++)
+                          DataCell(Text(i < row.length ? '${row[i]}' : '—')),
+                      ],
+                    ),
               ],
             ),
           ),

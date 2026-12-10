@@ -7,6 +7,25 @@ import 'package:waslapos_app/services/report_center_service.dart';
 class _FakeReports extends ReportCenterService {
   final calls = <(String, Map<String, String>, int)>[];
   final partySearches = <String>[];
+  final opened = <Map>[];
+
+  @override
+  Future<Map<String, dynamic>> statementDocument(Map document) async {
+    opened.add(document);
+    return {
+      'title': 'فاتورة مبيعات S-77',
+      'party': 'ابو رشيد',
+      'date': '2026-11-01',
+      'notes': 'تسليم مساءً',
+      'lines': [
+        {'name': 'بيبسي', 'quantity': 2, 'price': '60.00', 'total': '120.00'},
+      ],
+      'totals': [
+        {'label': 'الإجمالي', 'value': '120.00'},
+        {'label': 'المدفوع', 'value': '0.00'},
+      ],
+    };
+  }
 
   @override
   Future<Map<String, dynamic>> index() async => {
@@ -65,6 +84,10 @@ class _FakeReports extends ReportCenterService {
         {'label': 'صافي المبيعات', 'value': '150.00'},
       ],
       'notes': ['ملاحظة للتجربة'],
+      if (report == 'statement')
+        'documents': [
+          {'source_order': 1, 'source_id': 5},
+        ],
       'page': page,
       'last_page': 2,
       'total': 31,
@@ -202,4 +225,46 @@ void main() {
       expect(service.calls.last.$3, 1);
     },
   );
+
+  testWidgets('a statement row opens its invoice or voucher', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final service = _FakeReports();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReportsScreen(
+          user: const {'id': 1},
+          service: service,
+          now: () => DateTime(2026, 11, 27),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-party')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-lookup-0')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('2026-11-01'));
+    await tester.pumpAndSettle();
+    expect(service.opened, [
+      {'source_order': 1, 'source_id': 5},
+    ]);
+    expect(find.text('فاتورة مبيعات S-77'), findsOneWidget);
+    expect(find.text('بيبسي'), findsOneWidget);
+    expect(find.text('2 × 60.00'), findsOneWidget);
+    expect(find.text('ملاحظات: تسليم مساءً'), findsOneWidget);
+    expect(find.text('طباعة'), findsOneWidget);
+    await tester.tap(find.text('إغلاق'));
+    await tester.pumpAndSettle();
+    expect(find.text('فاتورة مبيعات S-77'), findsNothing);
+
+    // Other reports' rows open nothing.
+    await tester.tap(find.byKey(const Key('report-group-المبيعات')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2026-11-01'));
+    await tester.pumpAndSettle();
+    expect(service.opened, hasLength(1));
+  });
 }

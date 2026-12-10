@@ -28,6 +28,18 @@ class ReportCenterService {
     ),
   );
 
+  /// The invoice, return, voucher or note behind a statement row: its title,
+  /// date, party, notes, lines and totals, read-only.
+  Future<Map<String, dynamic>> statementDocument(Map document) async =>
+      ApiException.decode(
+        await ApiClient.get(
+          _uri('/statement/document', {
+            'source_order': '${document['source_order']}',
+            'source_id': '${document['source_id']}',
+          }),
+        ),
+      );
+
   Future<List<Map<String, dynamic>>> parties(
     String search, {
     String type = 'all',
