@@ -132,7 +132,10 @@ class _StatementDocumentDialogState extends State<_StatementDocumentDialog> {
                 )
               : snapshot.hasError
               ? Text(
-                  'تعذر فتح المستند: ${snapshot.error}',
+                  // The invoice is read from the server: it opens only online.
+                  'تعذر فتح المستند. الفواتير تُفتح من السيرفر، فتأكد من '
+                  'الاتصال بالإنترنت ثم اضغط «إعادة المحاولة».\n${snapshot.error}',
+                  key: const Key('statement-document-error'),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 )
               : _body(context, document!),
@@ -140,7 +143,10 @@ class _StatementDocumentDialogState extends State<_StatementDocumentDialog> {
         actions: [
           if (snapshot.hasError)
             TextButton(
-              onPressed: () => setState(() => _document = widget.load()),
+              // A block body: setState refuses a callback that returns the Future.
+              onPressed: () => setState(() {
+                _document = widget.load();
+              }),
               child: const Text('إعادة المحاولة'),
             ),
           if (document != null)

@@ -712,6 +712,25 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
             ],
           ),
+        if (rows.isNotEmpty && documents.any((document) => document is Map))
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.touch_app_outlined,
+                  size: 16,
+                  color: Color(0xFF64748B),
+                ),
+                SizedBox(width: 6),
+                Text(
+                  'اضغط على أي سطر لفتح فاتورته أو سنده.',
+                  key: Key('report-open-hint'),
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+          ),
         const SizedBox(height: 8),
         if (rows.isEmpty)
           const Padding(

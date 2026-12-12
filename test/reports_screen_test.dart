@@ -8,10 +8,12 @@ class _FakeReports extends ReportCenterService {
   final calls = <(String, Map<String, String>, int)>[];
   final partySearches = <String>[];
   final opened = <Map>[];
+  var offline = false;
 
   @override
   Future<Map<String, dynamic>> statementDocument(Map document) async {
     opened.add(document);
+    if (offline) throw Exception('لا يوجد اتصال بالإنترنت');
     return {
       'title': 'فاتورة مبيعات S-77',
       'party': 'ابو رشيد',
@@ -246,6 +248,7 @@ void main() {
     await tester.tap(find.byKey(const Key('report-lookup-0')));
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const Key('report-open-hint')), findsOneWidget);
     await tester.tap(find.text('2026-11-01'));
     await tester.pumpAndSettle();
     expect(service.opened, [
@@ -260,11 +263,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('فاتورة مبيعات S-77'), findsNothing);
 
+    // Without internet the row says so, and opens once it is back.
+    service.offline = true;
+    await tester.tap(find.text('2026-11-01'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('statement-document-error')), findsOneWidget);
+    service.offline = false;
+    await tester.tap(find.text('إعادة المحاولة'));
+    await tester.pumpAndSettle();
+    expect(find.text('فاتورة مبيعات S-77'), findsOneWidget);
+    await tester.tap(find.text('إغلاق'));
+    await tester.pumpAndSettle();
+
     // Other reports' rows open nothing.
     await tester.tap(find.byKey(const Key('report-group-المبيعات')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('2026-11-01'));
     await tester.pumpAndSettle();
-    expect(service.opened, hasLength(1));
+    expect(service.opened, hasLength(3));
   });
 }
