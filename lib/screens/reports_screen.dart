@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/report_filters.dart';
+import '../services/purchase_service.dart';
 import '../services/report_center_service.dart';
+import '../services/sales_invoice_service.dart';
 import '../widgets/statement_document_dialog.dart';
+import 'purchase_screen.dart';
+import 'sales_invoice_screen.dart';
 
 /// The web «مركز التقارير» in the app: report groups, the same filters per report,
 /// quick periods, totals, notes and a paged table, loaded from the server.
@@ -14,10 +18,25 @@ class ReportsScreen extends StatefulWidget {
     required this.user,
     this.service = const ReportCenterService(),
     this.now,
+    this.salesInvoices,
+    this.purchases,
+    this.openEditor,
   });
 
   final Map<String, dynamic> user;
   final ReportCenterService service;
+
+  /// Where a tapped row's sales or purchase invoice is read from, replaceable in tests.
+  final SalesInvoiceService? salesInvoices;
+  final PurchaseService? purchases;
+
+  /// Shows the invoice screen opened on a row's invoice; tests replace the page.
+  final Future<void> Function(
+    BuildContext context,
+    String title,
+    Widget screen,
+  )?
+  openEditor;
 
   /// Today, replaceable in tests.
   final DateTime Function()? now;
@@ -28,6 +47,78 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   DateTime get _now => widget.now?.call() ?? DateTime.now();
+
+  bool _openingDocument = false;
+
+  int get _userBranchId =>
+      int.tryParse(widget.user['branch_id']?.toString() ?? '') ?? 0;
+
+  /// A row's sales or purchase invoice opens in its own screen, ready for editing; anything
+  /// else (vouchers, notes, cashier sales without a customer, returns) opens read-only.
+  Future<void> _openDocument(Map document) async {
+    if (_openingDocument) return;
+    final source = int.tryParse('${document['source_order']}') ?? 0;
+    final id = int.tryParse('${document['source_id']}') ?? 0;
+    Widget? screen;
+    var title = '';
+    setState(() => _openingDocument = true);
+    try {
+      if (source == 1) {
+        final invoice = await (widget.salesInvoices ?? SalesInvoiceService())
+            .fetch(_userBranchId, id: id);
+        if (invoice['id'] != null && '${invoice['id']}' == '$id') {
+          title = 'فاتورة مبيعات ${invoice['invoice_number'] ?? ''}';
+          screen = SalesInvoiceScreen(
+            user: widget.user,
+            invoices: widget.salesInvoices,
+            openInvoice: invoice,
+          );
+        }
+      } else if (source == 3) {
+        final purchase = await (widget.purchases ?? PurchaseService()).fetch(
+          _userBranchId,
+          search: '$id',
+        );
+        if (purchase['id'] != null && '${purchase['id']}' == '$id') {
+          title = 'فاتورة مشتريات ${purchase['reference_number'] ?? ''}';
+          screen = PurchaseScreen(
+            user: widget.user,
+            purchases: widget.purchases,
+            openPurchase: purchase,
+          );
+        }
+      }
+    } catch (_) {
+      // Not an invoice these screens edit, or no connection: it opens read-only below.
+    } finally {
+      if (mounted) setState(() => _openingDocument = false);
+    }
+    if (!mounted) return;
+    if (screen == null) {
+      await showStatementDocument(
+        context,
+        () => widget.service.statementDocument(document),
+      );
+      return;
+    }
+    final open = widget.openEditor ?? _pushEditor;
+    await open(context, title, screen);
+    // The invoice may have changed: show the report as it is now.
+    if (mounted) _load(page: _page);
+  }
+
+  static Future<void> _pushEditor(
+    BuildContext context,
+    String title,
+    Widget screen,
+  ) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: screen,
+      ),
+    ),
+  );
 
   bool _loadingIndex = true;
   String? _indexError;
@@ -724,7 +815,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
                 SizedBox(width: 6),
                 Text(
-                  'اضغط على أي سطر لفتح فاتورته أو سنده.',
+                  'اضغط على أي سطر لفتح فاتورته للتعديل، أو سنده للعرض.',
                   key: Key('report-open-hint'),
                   style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                 ),
@@ -799,12 +890,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       key: ValueKey('report-row-$index'),
                       onSelectChanged:
                           index < documents.length && documents[index] is Map
-                          ? (_) => showStatementDocument(
-                              context,
-                              () => widget.service.statementDocument(
-                                documents[index] as Map,
-                              ),
-                            )
+                          ? (_) => _openDocument(documents[index] as Map)
                           : null,
                       cells: [
                         for (var i = 0; i < columns.length; i++)

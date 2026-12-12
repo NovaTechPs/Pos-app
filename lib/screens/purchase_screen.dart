@@ -26,6 +26,7 @@ class PurchaseScreen extends StatefulWidget {
   const PurchaseScreen({
     super.key,
     required this.user,
+    this.openPurchase,
     this.purchases,
     this.products,
     this.customers,
@@ -33,6 +34,9 @@ class PurchaseScreen extends StatefulWidget {
   });
 
   final Map<String, dynamic> user;
+
+  /// A saved purchase invoice to open ready for editing (a report row tapped).
+  final Map<String, dynamic>? openPurchase;
   final PurchaseService? purchases;
   final WholesaleService? products;
   final CustomerService? customers;
@@ -189,6 +193,13 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
           ..sort((a, b) => _partyRank(a).compareTo(_partyRank(b)));
         _loading = false;
       });
+      final open = widget.openPurchase;
+      if (open != null && _viewing == null && _editingId == null) {
+        _show(open);
+        // The same checks as «تعديل»: a purchase that cannot be edited stays open to read.
+        await _unlock();
+        return;
+      }
       _nameFocus.requestFocus();
     } catch (error) {
       if (mounted) {

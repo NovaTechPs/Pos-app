@@ -37,6 +37,7 @@ class SalesInvoiceScreen extends StatefulWidget {
     this.printPdf,
     this.customerOrder,
     this.availableOnly = false,
+    this.openInvoice,
   });
 
   final Map<String, dynamic> user;
@@ -47,6 +48,9 @@ class SalesInvoiceScreen extends StatefulWidget {
 
   /// «فوترة المتوفر»: only what is in stock now of each line; the rest stays on the order.
   final bool availableOnly;
+
+  /// A saved invoice to open ready for editing (a report row tapped), as the server sent it.
+  final Map<String, dynamic>? openInvoice;
   final SalesInvoiceService? invoices;
   final WholesaleService? products;
   final CustomerService? customers;
@@ -225,6 +229,13 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         final order = widget.customerOrder;
         if (order != null && _customerOrderId == null) _fillFromOrder(order);
       });
+      final open = widget.openInvoice;
+      if (open != null && _saved == null) {
+        _show(open);
+        // The same checks as «تعديل»: an invoice that cannot be edited stays open to read.
+        await _unlock();
+        return;
+      }
       _nameFocus.requestFocus();
     } catch (error) {
       if (mounted) {

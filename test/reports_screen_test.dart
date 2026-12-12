@@ -2,13 +2,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waslapos_app/models/report_filters.dart';
 import 'package:waslapos_app/screens/reports_screen.dart';
+import 'package:waslapos_app/screens/purchase_screen.dart';
+import 'package:waslapos_app/screens/sales_invoice_screen.dart';
+import 'package:waslapos_app/services/purchase_service.dart';
 import 'package:waslapos_app/services/report_center_service.dart';
+import 'package:waslapos_app/services/sales_invoice_service.dart';
+
+/// Only invoice 7 is a sales invoice the invoice screen edits; purchase 9 likewise.
+class _FakeSales extends SalesInvoiceService {
+  @override
+  Future<Map<String, dynamic>> fetch(
+    int branchId, {
+    int? id,
+    int? before,
+    int? after,
+    String? search,
+  }) async {
+    if (id != 7) throw Exception('لا توجد فاتورة مبيعات');
+    return {'id': 7, 'invoice_number': 'W-7', 'items': []};
+  }
+}
+
+class _FakePurchases extends PurchaseService {
+  @override
+  Future<Map<String, dynamic>> fetch(
+    int branchId, {
+    int? before,
+    int? after,
+    String? search,
+  }) async {
+    if (search != '9') throw Exception('لا توجد فاتورة مشتريات');
+    return {'id': 9, 'reference_number': 'P9', 'items': []};
+  }
+}
 
 class _FakeReports extends ReportCenterService {
   final calls = <(String, Map<String, String>, int)>[];
   final partySearches = <String>[];
   final opened = <Map>[];
   var offline = false;
+  Map<String, dynamic> documentRef = {'source_order': 1, 'source_id': 5};
 
   @override
   Future<Map<String, dynamic>> statementDocument(Map document) async {
@@ -86,10 +119,7 @@ class _FakeReports extends ReportCenterService {
         {'label': 'صافي المبيعات', 'value': '150.00'},
       ],
       'notes': ['ملاحظة للتجربة'],
-      if (report == 'statement')
-        'documents': [
-          {'source_order': 1, 'source_id': 5},
-        ],
+      if (report == 'statement') 'documents': [documentRef],
       'page': page,
       'last_page': 2,
       'total': 31,
@@ -282,4 +312,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.opened, hasLength(3));
   });
+  testWidgets(
+    'a row\'s sales or purchase invoice opens in its screen to edit',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final service = _FakeReports()
+        ..documentRef = {'source_order': 1, 'source_id': 7};
+      final opened = <(String, Widget)>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReportsScreen(
+            user: const {'id': 1, 'branch_id': 3},
+            service: service,
+            salesInvoices: _FakeSales(),
+            purchases: _FakePurchases(),
+            openEditor: (context, title, screen) async =>
+                opened.add((title, screen)),
+            now: () => DateTime(2026, 11, 27),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('report-party')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('report-lookup-0')));
+      await tester.pumpAndSettle();
+      final loads = service.calls.length;
+
+      await tester.tap(find.text('2026-11-01'));
+      await tester.pumpAndSettle();
+      expect(opened.single.$1, 'فاتورة مبيعات W-7');
+      final sales = opened.single.$2 as SalesInvoiceScreen;
+      expect(sales.openInvoice?['id'], 7);
+      // Not the read-only view, and the report reloads after editing.
+      expect(service.opened, isEmpty);
+      expect(service.calls.length, loads + 1);
+
+      service.documentRef = {'source_order': 3, 'source_id': 9};
+      await tester.tap(find.byKey(const Key('report-show')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2026-11-01'));
+      await tester.pumpAndSettle();
+      expect(opened.last.$1, 'فاتورة مشتريات P9');
+      expect((opened.last.$2 as PurchaseScreen).openPurchase?['id'], 9);
+
+      // A voucher has no edit screen here: it opens read-only.
+      service.documentRef = {'source_order': 5, 'source_id': 2};
+      await tester.tap(find.byKey(const Key('report-show')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2026-11-01'));
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(2));
+      expect(service.opened, [
+        {'source_order': 5, 'source_id': 2},
+      ]);
+    },
+  );
 }
