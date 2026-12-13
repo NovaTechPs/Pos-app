@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/widgets.dart' as pw;
 
@@ -12,6 +13,13 @@ abstract final class PdfTheme {
   /// The sales receipt prints in Tahoma, as the web receipt does, where Windows has it;
   /// elsewhere it falls back to the bundled fonts.
   static Future<pw.ThemeData> receipt() => _receipt ??= _loadReceipt();
+
+  /// Forgets the loaded fonts, so a test loads them again with its own asset handler.
+  @visibleForTesting
+  static void reset() {
+    _theme = null;
+    _receipt = null;
+  }
 
   // One at a time: Future.wait drops a bundle's synchronous results.
   static Future<List<ByteData>> _bundled() async => [

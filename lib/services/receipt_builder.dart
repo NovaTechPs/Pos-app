@@ -71,7 +71,11 @@ abstract final class ReceiptBuilder {
         ? await PdfTheme.load()
         : await PdfTheme.receipt();
     final invoice = InvoiceReference.receipt(order);
-    final doc = pw.Document(title: 'فاتورة $invoice');
+    // «عرض سعر»: a quotation saved as a customer order; it is not paid nor on the account.
+    final quote = order['type'] == 'quote';
+    final doc = pw.Document(
+      title: quote ? 'عرض سعر $invoice' : 'فاتورة $invoice',
+    );
     final currency = order['currency']?.toString() ?? '₪';
     String amount(Object? value) =>
         (SaleData.number(value) ?? 0).toStringAsFixed(2);
@@ -271,7 +275,9 @@ abstract final class ReceiptBuilder {
             .trim();
     final isReturn =
         order['type'] == 'return' || (order['type'] != 'receipt' && total < 0);
-    final title = order['type'] == 'receipt'
+    final title = quote
+        ? 'عرض سعر'
+        : order['type'] == 'receipt'
         ? 'سند قبض'
         : order['type'] == 'purchase'
         ? 'فاتورة مشتريات'
@@ -491,13 +497,13 @@ abstract final class ReceiptBuilder {
                   if (deliveryFee.abs() > .001)
                     summary('التوصيل', amount(deliveryFee)),
                   summary(
-                    'الصافي للدفع',
+                    quote ? 'الإجمالي' : 'الصافي للدفع',
                     amount(total),
                     prominent: true,
                     unit: currency,
                   ),
                   // A customer account also prints the payment and its balances.
-                  if (currentBalance != null) ...[
+                  if (currentBalance != null && !quote) ...[
                     summary('دفعة', amount(paid ?? 0)),
                     summary('رصيد سابق', amount(previousBalance ?? 0)),
                     summary('رصيد جديد', amount(currentBalance)),

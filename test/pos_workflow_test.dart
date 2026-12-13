@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:waslapos_app/services/invoice_pin.dart';
+import 'package:waslapos_app/services/pdf_theme.dart';
 import 'package:waslapos_app/widgets/missing_barcode_dialog.dart';
 import 'package:waslapos_app/screens/pos_screen.dart';
 import 'package:waslapos_app/screens/pos_shell.dart';
@@ -186,7 +188,7 @@ void main() {
           request.method == 'POST') {
         onQuote?.call(Map<String, dynamic>.from(jsonDecode(request.body)));
         return response({
-          'order': {'id': 30, 'order_number': 'ORD-30', 'status': 'waiting'},
+          'order': {'id': 30, 'reference': 'ORD-30', 'status': 'waiting'},
         }, 201);
       }
       if (request.url.path.endsWith('/pos/orders') && onSale != null) {
@@ -3315,7 +3317,16 @@ void main() {
           if (request.url.path.endsWith('/pos/orders')) sales++;
         },
       );
-      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      final shared = <(int, String, String?)>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PosScreen(
+            user: user,
+            sharePdf: (bytes, name, {message}) async =>
+                shared.add((bytes.length, name, message)),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
       final button = find.byKey(const ValueKey('pos-tool-عرض سعر'));
       await tester.enterText(
@@ -3347,16 +3358,36 @@ void main() {
       // The customer's own price, as the invoice line showed it.
       expect(items.single['price'], 12);
       expect(workspace().cart, isEmpty);
-      // The earlier messages go first; the saved order's number follows.
-      for (
-        var i = 0;
-        i < 6 && find.textContaining('ORD-30').evaluate().isEmpty;
-        i++
-      ) {
-        await tester.pump(const Duration(seconds: 5));
-        await tester.pumpAndSettle();
+      // Then its PDF is offered, saved or sent on WhatsApp.
+      expect(find.byKey(const Key('pos-quote-share')), findsOneWidget);
+      // The PDF's fonts, read from the project as the app bundle would.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMessageHandler('flutter/assets', (message) async {
+            final path = utf8.decode(message!.buffer.asUint8List());
+            if (!path.startsWith('assets/fonts/')) return null;
+            return ByteData.sublistView(File(path).readAsBytesSync());
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMessageHandler('flutter/assets', null),
+      );
+      // An earlier test may have started loading them under the test clock.
+      PdfTheme.reset();
+      await tester.runAsync(PdfTheme.receipt);
+      await tester.tap(find.byKey(const Key('pos-quote-whatsapp')));
+      await tester.pumpAndSettle();
+      // The PDF is drawn on the device: let it finish outside the test clock.
+      for (var i = 0; i < 30 && shared.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump();
       }
-      expect(find.textContaining('ORD-30'), findsOneWidget);
+      expect(shared, hasLength(1));
+      expect(shared.single.$1, greaterThan(1000));
+      expect(shared.single.$2, 'WaslaPOS-quote-ORD-30.pdf');
+      expect(shared.single.$3, contains('عرض سعر ORD-30'));
+      expect(shared.single.$3, contains('الإجمالي: 12.00'));
       expect(tester.takeException(), isNull);
     },
   );

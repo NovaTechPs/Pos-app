@@ -37,6 +37,8 @@ import '../services/operation_id.dart';
 import '../services/network_status.dart';
 
 import '../services/checkout_service.dart';
+import '../services/invoice_share.dart';
+import '../services/receipt_builder.dart';
 import '../services/api_config.dart';
 import '../services/printer_service.dart';
 import 'returns_screen.dart';
@@ -54,7 +56,16 @@ class PosScreen extends StatefulWidget {
     required this.user,
     this.networkStatus,
     this.keepsDraft = true,
+    this.sharePdf,
   });
+
+  /// Saves or sends a PDF; the system share sheet when null. Tests pass their own.
+  final Future<void> Function(
+    Uint8List bytes,
+    String fileName, {
+    String? message,
+  })?
+  sharePdf;
   final NetworkStatusSource? networkStatus;
 
   /// The branch has one saved cart draft; a second POS tab (opened with a right
@@ -1988,6 +1999,32 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         return;
       }
       final saved = Map<String, dynamic>.from(result['order'] as Map? ?? {});
+      final reference = '${saved['reference'] ?? ''}'.trim();
+      // Kept for its PDF: the cart is cleared below.
+      final quoteOrder = <String, dynamic>{
+        'type': 'quote',
+        'id': ?SaleData.id(saved['id']),
+        'invoice_number': reference.isEmpty ? null : reference,
+        'customer_id': customerId,
+        'customer_name': '${customer['name']}',
+        'subtotal': double.parse(total.toStringAsFixed(2)),
+        'total': double.parse(total.toStringAsFixed(2)),
+        'notes': _invoiceNotes.trim(),
+        'created_at': DateTime.now().toIso8601String(),
+        'store_name':
+            widget.user['branch']?['name'] ??
+            widget.user['branch_name'] ??
+            widget.user['tenant']?['name'] ??
+            widget.user['tenant_name'],
+      };
+      final quoteItems = [
+        for (final line in lines)
+          <String, dynamic>{
+            'name': '${line.item['name'] ?? 'صنف'}',
+            'quantity': line.quantity,
+            'price': line.price,
+          },
+      ];
       setState(() {
         _cart.clear();
         _paymentMethod = 'cash';
@@ -2005,9 +2042,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         result['queued'] == true
             ? 'حُفظ عرض السعر طلبيةً على الجهاز دون إنترنت، وسيُرسل عند عودة الاتصال.'
             : 'حُفظ عرض السعر طلبيةً'
-                  '${saved['order_number'] == null ? '' : ' ${saved['order_number']}'}'
+                  '${reference.isEmpty ? '' : ' $reference'}'
                   ' للزبون ${customer['name']}. تجدها في «الطلبيات».',
       );
+      if (mounted) unawaited(_offerQuoteShare(quoteOrder, quoteItems));
     } catch (error) {
       if (mounted) {
         _showMessage('تعذر حفظ عرض السعر: $error', isError: true);
@@ -2016,6 +2054,82 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _isCheckingOut = false);
       _restoreBarcodeFocus();
     }
+  }
+
+  /// After «حفظ كعرض سعر»: its PDF, saved or sent on WhatsApp, made on the device so it
+  /// also works while the order waits to be sent.
+  Future<void> _offerQuoteShare(
+    Map<String, dynamic> order,
+    List<Map<String, dynamic>> items,
+  ) async {
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('pos-quote-share'),
+        title: const Text('حُفظ عرض السعر'),
+        content: Text(
+          'عرض سعر ${order['invoice_number'] ?? ''} للزبون ${order['customer_name']} '
+          'بقيمة ${(SaleData.number(order['total']) ?? 0).toStringAsFixed(2)}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('إغلاق'),
+          ),
+          OutlinedButton.icon(
+            key: const Key('pos-quote-pdf'),
+            onPressed: () => Navigator.pop(context, false),
+            icon: const Icon(Icons.picture_as_pdf_outlined),
+            label: const Text('PDF'),
+          ),
+          FilledButton.icon(
+            key: const Key('pos-quote-whatsapp'),
+            autofocus: true,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF16A34A),
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            icon: const Icon(Icons.chat_outlined),
+            label: const Text('واتساب'),
+          ),
+        ],
+      ),
+    );
+    if (send == null || !mounted) {
+      _restoreBarcodeFocus();
+      return;
+    }
+    final reference = '${order['invoice_number'] ?? ''}'.trim();
+    try {
+      final bytes = await ReceiptBuilder.build(
+        order: order,
+        items: items,
+        cashierName: widget.user['name']?.toString() ?? 'كاشير',
+      );
+      final share = widget.sharePdf ?? InvoiceShare.share;
+      await share(
+        bytes,
+        InvoiceShare.fileName(reference.isEmpty ? 'quote' : 'quote-$reference'),
+        message: send
+            ? [
+                'عرض سعر $reference'.trim(),
+                'الزبون: ${order['customer_name']}',
+                'الإجمالي: ${(SaleData.number(order['total']) ?? 0).toStringAsFixed(2)}',
+                'شكراً لتعاملكم معنا',
+              ].join('\n')
+            : null,
+      );
+    } catch (error) {
+      if (mounted) {
+        _showMessage(
+          send
+              ? 'تعذر إرسال عرض السعر عبر واتساب: $error'
+              : 'تعذر حفظ ملف PDF لعرض السعر: $error',
+          isError: true,
+        );
+      }
+    }
+    _restoreBarcodeFocus();
   }
 
   Future<void> _confirmClearCart() async {
