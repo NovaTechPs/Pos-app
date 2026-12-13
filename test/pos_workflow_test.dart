@@ -2716,7 +2716,7 @@ void main() {
   );
 
   testDesktopWidgets(
-    'keyboard checkout cannot bypass an invalid discount field',
+    'the phone discount in «تفاصيل الدفع» is clamped like the web',
     (tester) async {
       int orders = 0;
       mockServer(
@@ -2734,16 +2734,25 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('السلة (1)'));
       await tester.pumpAndSettle();
-      final discount = find.byWidgetPredicate(
-        (widget) =>
-            widget is TextField &&
-            widget.decoration?.labelText == 'خصم الفاتورة',
-      );
+      // The phone discount lives in «تفاصيل الدفع», and as on the web a negative or
+      // too-large discount is clamped to what the lines allow instead of blocking the sale.
+      // The bottom bar's «تفاصيل الدفع» opens the same sheet as the row under the lines.
+      await tester.tap(find.byKey(const Key('phone-payment-details')));
+      await tester.pumpAndSettle();
+      final discount = find.byKey(const Key('phone-discount-input'));
       await tester.enterText(discount, '-1');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      expect(workspace().discount, 0);
+      await tester.enterText(discount, '500');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(workspace().discount, workspace().subtotal);
       await tester.sendKeyEvent(LogicalKeyboardKey.f2);
       await tester.pumpAndSettle();
       expect(orders, 0);
-      expect(find.text('صحح خصم الفاتورة أولاً.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

@@ -23,6 +23,7 @@ import '../models/payment_summary.dart';
 import '../widgets/payment_confirmation.dart';
 import '../models/product_catalog.dart';
 import '../widgets/customer_picker.dart';
+import '../widgets/phone_payment.dart';
 import '../widgets/wholesale_cart_line.dart';
 import '../widgets/operation_review.dart';
 import 'wholesale_receipt_screen.dart';
@@ -75,6 +76,9 @@ class _WholesaleScreenState extends State<WholesaleScreen>
   final _searchController = TextEditingController();
   final _discountController = TextEditingController(text: '0');
   final _paidController = TextEditingController(text: '0');
+
+  /// Tells an open «تفاصيل الدفع» sheet that the invoice changed.
+  final _sheetTick = ValueNotifier(0);
   final _notesController = TextEditingController();
   final _searchFocus = FocusNode();
   List<dynamic> _products = [], _customers = [];
@@ -175,6 +179,7 @@ class _WholesaleScreenState extends State<WholesaleScreen>
     _scanTimer?.cancel();
     _draftTimer?.cancel();
     _persist();
+    _sheetTick.dispose();
     for (final c in [
       _searchController,
       _discountController,
@@ -236,6 +241,7 @@ class _WholesaleScreenState extends State<WholesaleScreen>
 
   void _changed() {
     if (mounted) setState(() {});
+    _sheetTick.value++;
     _announceBelowCost();
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 400), _persist);
@@ -1742,6 +1748,170 @@ class _WholesaleScreenState extends State<WholesaleScreen>
         _amountRow('الصافي للدفع', _total, bold: true),
       ]);
 
+  /// The web POS phone «تفاصيل الدفع» sheet: methods, the amount tiles and the save buttons.
+  Future<void> _openPaymentSheet() => showPhonePaymentSheet(
+    context,
+    refresh: _sheetTick,
+    data: () => PhonePaymentData(
+      subtotal: _subtotal,
+      net: _total,
+      paid: _paid,
+      method: _paymentMethod,
+      locked: _locked,
+      // A saved invoice's payment is its linked receipt: «تعديل السند» changes it.
+      paymentLocked: _invoice != null,
+      discountPercent: _discountType == 'percentage',
+      savedInvoice: _readOnly,
+      hasLines: _cart.isNotEmpty,
+    ),
+    onMethod: (method) {
+      _paymentMethod = method;
+      _changed();
+    },
+    discount: _discountController,
+    onDiscount: (_) => _changed(),
+    onDiscountType: () {
+      _discountType = _discountType == 'percentage' ? 'fixed' : 'percentage';
+      _changed();
+    },
+    paid: _paidController,
+    onPaid: (_) => _changed(),
+    onSavePrint: () {
+      if (_readOnly) {
+        _print(_invoice!);
+      } else if (!_locked && _cart.isNotEmpty) {
+        _save(print: true);
+      }
+    },
+    extras: [
+      // The quick payments stay with the payment they fill.
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Wrap(
+          spacing: 6,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final amount in [50, 100, 200])
+              TextButton(
+                onPressed: _locked || _invoice != null
+                    ? null
+                    : () {
+                        _paidController.text = money(
+                          amount > _total ? _total : amount,
+                        );
+                        _changed();
+                      },
+                child: Text('$amount'),
+              ),
+            TextButton(
+              onPressed: _locked || _invoice != null
+                  ? null
+                  : () {
+                      _paidController.text = money(_total);
+                      _changed();
+                    },
+              child: const Text('كامل المبلغ'),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  /// The phone sales invoice under its lines: «تفاصيل الدفع», then notes, WhatsApp and
+  /// the saved invoice's print and share; saving sits in the bottom bar.
+  Widget _phonePaymentPanel() => Column(
+    key: const ValueKey('wholesale-payment-section'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      PhonePaymentRow(
+        method: _paymentMethod,
+        paid: _paid,
+        onTap: _openPaymentSheet,
+      ),
+      if (_paid > _total + .005 && _customerId != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: Text(
+            'الزيادة ${money(_paid - _total)} تسدد الرصيد أو تصبح رصيداً للعميل',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      Card(
+        margin: const EdgeInsets.only(top: 8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('إرسال PDF عبر واتساب بعد الحفظ'),
+                      value: _whatsapp,
+                      onChanged: _locked
+                          ? null
+                          : (v) => setState(() => _whatsapp = v!),
+                    ),
+                  ),
+                  _notesButton(),
+                ],
+              ),
+              if (_notesController.text.trim().isNotEmpty)
+                InkWell(
+                  onTap: _locked ? null : _editNotes,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      'ملاحظات: ${_notesController.text.trim()}',
+                      key: const ValueKey('wholesale-notes-preview'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+              if (_invoice != null)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => _print(_invoice!),
+                      child: const Text('طباعة'),
+                    ),
+                    TextButton(
+                      onPressed: () => _print(_invoice!, share: true),
+                      child: const Text('مشاركة PDF'),
+                    ),
+                    TextButton(
+                      onPressed: () => _openWhatsApp(_invoice!),
+                      child: const Text('إرسال PDF عبر واتساب'),
+                    ),
+                  ],
+                ),
+              if (_lastSaved != null && _invoice == null)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => _print(_lastSaved!),
+                      child: const Text('طباعة آخر فاتورة'),
+                    ),
+                    TextButton(
+                      onPressed: () => _print(_lastSaved!, share: true),
+                      child: const Text('مشاركة آخر فاتورة'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+
   /// «ملاحظات» as a button beside the payment; filled when the invoice has notes.
   Widget _notesButton() {
     final hasNotes = _notesController.text.trim().isNotEmpty;
@@ -2957,6 +3127,23 @@ class _WholesaleScreenState extends State<WholesaleScreen>
                 ),
               ],
             ),
+      bottomNavigationBar:
+          widget.salesInvoice && !_wide && !_loading && _error == null
+          ? PhoneCheckoutBar(
+              net: _total,
+              saveLabel: _readOnly ? 'تعديل الفاتورة' : 'حفظ الفاتورة',
+              busy: _saving && !_savingWithPrint,
+              onSave: _readOnly
+                  ? (CheckoutService.needsReview(_record)
+                        ? null
+                        : () {
+                            _editing = true;
+                            _changed();
+                          })
+                  : (_locked || _cart.isEmpty ? null : () => _save()),
+              onDetails: _openPaymentSheet,
+            )
+          : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -3011,8 +3198,14 @@ class _WholesaleScreenState extends State<WholesaleScreen>
                                   _customerPanel(),
                                   _catalog(),
                                   _cartPanel(),
-                                  _summaryPanel(),
-                                  _paymentPanel(),
+                                  // A sales invoice follows the web POS on phones: the totals
+                                  // and payment open from «تفاصيل الدفع» and the bottom bar.
+                                  if (widget.salesInvoice)
+                                    _phonePaymentPanel()
+                                  else ...[
+                                    _summaryPanel(),
+                                    _paymentPanel(),
+                                  ],
                                 ],
                               ),
                             ),

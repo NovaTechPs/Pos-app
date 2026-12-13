@@ -12,6 +12,7 @@ import 'pos_product_keyboard.dart';
 
 import '../models/sale_data.dart';
 import 'customer_picker.dart';
+import 'phone_payment.dart';
 import 'product_add_dialog.dart';
 import '../models/product_catalog.dart';
 import '../services/api_client.dart';
@@ -503,9 +504,15 @@ class _PosWorkspaceState extends State<PosWorkspace> {
     });
   }
 
+  /// Tells an open phone «تفاصيل الدفع» sheet that the invoice changed.
+  final _sheetTick = ValueNotifier(0);
+
   @override
   void didUpdateWidget(PosWorkspace oldWidget) {
     super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sheetTick.value++;
+    });
     // A new or reopened invoice brings its own recipient name.
     if (widget.recipientName != _recipient.text) {
       _recipient.text = widget.recipientName;
@@ -555,6 +562,7 @@ class _PosWorkspaceState extends State<PosWorkspace> {
 
   @override
   void dispose() {
+    _sheetTick.dispose();
     _cartKeyboard.dispose();
     _invoiceScroll.dispose();
     _productsScroll.dispose();
@@ -949,113 +957,69 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                     },
                   ),
           ),
-          const Divider(),
-          _amount('قيمة الأصناف', widget.subtotal),
-          if (widget.tax != 0) _amount('الضريبة', widget.tax),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _discount,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: 'خصم الفاتورة',
-                    hintText: '0',
-                    errorText: _discountError,
-                    isDense: true,
-                  ),
-                  onChanged: (value) {
-                    final discount = value.trim().isEmpty
-                        ? 0.0
-                        : SaleData.number(value);
-                    final valid =
-                        discount != null &&
-                        discount >= 0 &&
-                        discount <= widget.subtotal;
-                    setState(
-                      () => _discountError = valid ? null : 'أدخل خصماً صالحاً',
-                    );
-                    widget.onDiscountValidity?.call(valid);
-                    if (valid) widget.onDiscount(discount);
-                  },
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey(widget.paymentMethod),
-                  initialValue: widget.paymentMethod,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'وسيلة الدفع',
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'cash', child: Text('نقدي')),
-                    DropdownMenuItem(value: 'card', child: Text('بطاقة')),
-                    DropdownMenuItem(
-                      value: 'bank_transfer',
-                      child: Text('تحويل'),
-                    ),
-                    DropdownMenuItem(value: 'cheque', child: Text('شيك')),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) widget.onPayment(value);
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _amount(
-            widget.returnMode ? 'قيمة المرتجع' : 'الإجمالي',
-            widget.total,
-            bold: true,
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              IconButton(
-                onPressed: widget.onHeld,
-                tooltip: 'الفواتير المعلقة',
-                icon: const Icon(Icons.receipt_long),
-              ),
-              IconButton(
-                onPressed: widget.cart.isEmpty || _discountError != null
-                    ? null
-                    : widget.onHold,
-                tooltip: 'تعليق الفاتورة',
-                icon: const Icon(Icons.pause_circle_outline),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: widget.cart.isEmpty || _discountError != null
-                      ? null
-                      : widget.onCheckout,
-                  icon: Icon(
-                    widget.returnMode
-                        ? Icons.assignment_return
-                        : Icons.payments_outlined,
-                  ),
-                  label: Text(
-                    widget.returnMode ? 'حفظ المرتجع' : 'إتمام البيع',
-                  ),
-                  style: widget.returnMode
-                      ? FilledButton.styleFrom(
-                          backgroundColor: Colors.red.shade700,
-                        )
-                      : null,
-                ),
-              ),
-            ],
+          if (widget.tax != 0) ...[
+            const Divider(),
+            _amount('الضريبة', widget.tax),
+          ],
+          // As the web POS on phones: the totals and payment open from «تفاصيل الدفع».
+          PhonePaymentRow(
+            method: widget.paymentMethod,
+            paid: SaleData.number(_paid.text) ?? 0,
+            onTap: _openPhonePayment,
           ),
         ],
       ),
     ),
+  );
+
+  bool get _phoneReady =>
+      widget.cart.isNotEmpty && _discountError == null && _tenderValid;
+
+  /// The web POS phone «تفاصيل الدفع» sheet: methods, the amount tiles and the save buttons.
+  Future<void> _openPhonePayment() => showPhonePaymentSheet(
+    context,
+    refresh: _sheetTick,
+    data: () => PhonePaymentData(
+      subtotal: widget.subtotal,
+      net: widget.total,
+      paid: SaleData.number(_paid.text) ?? 0,
+      method: widget.paymentMethod,
+      returnMode: widget.returnMode,
+      locked: widget.viewingInvoiceNumber != null,
+      discountPercent: widget.discountPercent != null,
+      savedInvoice: widget.viewingInvoiceNumber != null,
+      hasLines: widget.cart.isNotEmpty,
+    ),
+    onMethod: widget.onPayment,
+    discount: _deskDiscount,
+    onDiscount: _typedDeskDiscount,
+    onDiscountType:
+        widget.onDiscountPercent == null || widget.onDiscountFixed == null
+        ? null
+        : () {
+            if (widget.discountPercent != null) {
+              widget.onDiscountFixed!();
+            } else {
+              widget.onDiscountPercent!(math.min(100.0, widget.discount));
+            }
+          },
+    delivery: widget.onDeliveryFee == null ? null : _delivery,
+    onDelivery: widget.onDeliveryFee == null
+        ? null
+        : (value) {
+            final amount = value.trim().isEmpty ? 0.0 : SaleData.number(value);
+            if (amount != null && amount >= 0) widget.onDeliveryFee!(amount);
+          },
+    paid: _paid,
+    onPaid: (_) {
+      setState(() {});
+      _notifyTender();
+    },
+    onSavePrint: () {
+      if (widget.viewingInvoiceNumber != null || _phoneReady) {
+        (widget.actions['حفظ وطباعة'] ?? widget.onCheckout)();
+      }
+    },
   );
 
   void _refreshDesktop(VoidCallback update) => setState(update);
@@ -1128,6 +1092,20 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                           ),
                         ],
                       ),
+                    ),
+                    // As the web's phone «أدوات الفاتورة»: the held invoices and hold stay
+                    // at hand on both the items and the invoice pages.
+                    IconButton(
+                      onPressed: widget.onHeld,
+                      tooltip: 'الفواتير المعلقة',
+                      icon: const Icon(Icons.receipt_long),
+                    ),
+                    IconButton(
+                      onPressed: widget.cart.isEmpty || _discountError != null
+                          ? null
+                          : widget.onHold,
+                      tooltip: 'تعليق الفاتورة',
+                      icon: const Icon(Icons.pause_circle_outline),
                     ),
                     PopupMenuButton<String>(
                       tooltip: 'فتح قسم',
@@ -1268,41 +1246,20 @@ class _PosWorkspaceState extends State<PosWorkspace> {
                       ),
               ),
             ),
-            if (compact && !_showCart && !keyboardOpen)
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'الأصناف المضافة: ${widget.cart.length}\n₪ ${_money(widget.total)}',
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: widget.onHeld,
-                        tooltip: 'الفواتير المعلقة',
-                        icon: const Icon(Icons.receipt_long),
-                      ),
-                      IconButton(
-                        onPressed: widget.cart.isEmpty || _discountError != null
-                            ? null
-                            : widget.onHold,
-                        tooltip: 'تعليق الفاتورة',
-                        icon: const Icon(Icons.pause_circle_outline),
-                      ),
-                      FilledButton(
-                        onPressed: () => setState(() => _showCart = true),
-                        child: const Text('عرض الفاتورة'),
-                      ),
-                    ],
-                  ),
-                ),
+            // The web POS phone bar: «حفظ الفاتورة», «تفاصيل الدفع» and «الصافي للدفع».
+            if (compact && !keyboardOpen)
+              PhoneCheckoutBar(
+                net: widget.total,
+                returnMode: widget.returnMode,
+                saveLabel: widget.viewingInvoiceNumber != null
+                    ? 'تعديل الفاتورة'
+                    : widget.returnMode
+                    ? 'حفظ المرتجع'
+                    : 'حفظ الفاتورة',
+                onSave: widget.viewingInvoiceNumber != null || _phoneReady
+                    ? widget.onCheckout
+                    : null,
+                onDetails: _openPhonePayment,
               ),
           ],
         ),

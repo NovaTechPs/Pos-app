@@ -16,6 +16,7 @@ import 'package:waslapos_app/screens/wholesale_receipt_screen.dart';
 import 'package:waslapos_app/services/api_client.dart';
 import 'package:waslapos_app/services/api_config.dart';
 import 'package:waslapos_app/services/offline_store.dart';
+import 'package:waslapos_app/widgets/phone_payment.dart';
 
 /// Invoice actions live in the "إجراءات الفاتورة" menu.
 Future<void> openMenu(WidgetTester tester, String item) async {
@@ -40,6 +41,20 @@ Future<void> tapProduct(WidgetTester tester) async {
   await tester.ensureVisible(find.text(name).first);
   await tester.tap(find.text(name).first);
 }
+
+/// Phone sales invoices type the payment in «تفاصيل الدفع», as the web POS on phones.
+Future<void> enterPayment(WidgetTester tester, String value) async {
+  await tester.tap(find.byKey(const Key('phone-payment-details')));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byKey(const Key('phone-paid-input')), value);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('phone-payment-apply')));
+  await tester.pumpAndSettle();
+}
+
+/// What the «تفاصيل الدفع» row shows as paid.
+double shownPayment(WidgetTester tester) =>
+    tester.widget<PhonePaymentRow>(find.byType(PhonePaymentRow)).paid;
 
 void main() {
   // The employee's code has its own tests (invoice_pin_test.dart).
@@ -366,11 +381,8 @@ void main() {
       await tester.tap(find.text('حفظ'));
       await tester.pumpAndSettle();
     }
-    await tester.ensureVisible(find.widgetWithText(TextField, 'الدفعة'));
-    await tester.enterText(find.widgetWithText(TextField, 'الدفعة'), '0');
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('حفظ الفاتورة'));
-    await tester.tap(find.text('حفظ الفاتورة'));
+    await enterPayment(tester, '0');
+    await tester.tap(find.byKey(const Key('phone-save')));
     await tester.pumpAndSettle();
     expect(submitted?['customer_id'], 2);
     expect(submittedPath, endsWith('/pos/orders'));
@@ -667,19 +679,13 @@ void main() {
         await tester.tap(find.text('حفظ'));
         await tester.pumpAndSettle();
       }
-      final payment = find.widgetWithText(TextField, 'الدفعة');
-      await tester.ensureVisible(payment);
-      if (paid != 0) await tester.enterText(payment, '$paid');
-      await tester.ensureVisible(find.text('حفظ الفاتورة'));
-      await tester.tap(find.text('حفظ الفاتورة'));
+      if (paid != 0) await enterPayment(tester, '$paid');
+      await tester.tap(find.byKey(const Key('phone-save')));
       await tester.pumpAndSettle();
       expect(submitted?['paid_amount'], paid);
       await openMenu(tester, 'آخر فاتورة');
       await tester.pumpAndSettle();
-      expect(
-        double.parse(tester.widget<TextField>(payment).controller!.text),
-        paid,
-      );
+      expect(shownPayment(tester), paid);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
@@ -705,24 +711,17 @@ void main() {
       await tester.tap(find.text('حفظ'));
       await tester.pumpAndSettle();
     }
-    final payment = find.widgetWithText(TextField, 'الدفعة');
-    await tester.ensureVisible(payment);
-    await tester.enterText(payment, '15');
-    await tester.pump();
+    await enterPayment(tester, '15');
     expect(
-      find.text('الزيادة تسدد الرصيد أو تصبح رصيداً للعميل'),
+      find.text('الزيادة 5.00 تسدد الرصيد أو تصبح رصيداً للعميل'),
       findsOneWidget,
     );
-    await tester.ensureVisible(find.text('حفظ الفاتورة'));
-    await tester.tap(find.text('حفظ الفاتورة'));
+    await tester.tap(find.byKey(const Key('phone-save')));
     await tester.pumpAndSettle();
     expect(submitted?['paid_amount'], 15);
     await openMenu(tester, 'آخر فاتورة');
     await tester.pumpAndSettle();
-    expect(
-      double.parse(tester.widget<TextField>(payment).controller!.text),
-      15,
-    );
+    expect(shownPayment(tester), 15);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
@@ -750,11 +749,8 @@ void main() {
         await tester.tap(find.text('حفظ'));
         await tester.pumpAndSettle();
       }
-      final payment = find.widgetWithText(TextField, 'الدفعة');
-      await tester.ensureVisible(payment);
-      await tester.enterText(payment, '7');
-      await tester.ensureVisible(find.text('حفظ الفاتورة'));
-      await tester.tap(find.text('حفظ الفاتورة'));
+      await enterPayment(tester, '7');
+      await tester.tap(find.byKey(const Key('phone-save')));
       await tester.pumpAndSettle();
       if (skipped) {
         expect(patches, [endsWith('/pos/invoices/8/receipt')]);
@@ -818,24 +814,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('فاتورة W-8'), findsOneWidget);
     expect(invoiceRequest?.path, endsWith('/pos/invoices'));
-    final save = find.widgetWithText(OutlinedButton, 'حفظ الفاتورة');
-    expect(tester.widget<OutlinedButton>(save).onPressed, isNull);
+    // As the web POS on phones, a saved invoice's bar button reads «تعديل الفاتورة».
+    final save = find.byKey(const Key('phone-save'));
+    expect(
+      find.descendant(of: save, matching: find.text('تعديل الفاتورة')),
+      findsOneWidget,
+    );
     expect(
       tester
           .widget<TextField>(find.byKey(const ValueKey('wholesale-price-1')))
           .enabled,
       isFalse,
     );
-    await openMenu(tester, 'تعديل الفاتورة');
+    await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(tester.widget<OutlinedButton>(save).onPressed, isNotNull);
+    expect(
+      find.descendant(of: save, matching: find.text('حفظ الفاتورة')),
+      findsOneWidget,
+    );
     expect(
       tester
           .widget<TextField>(find.byKey(const ValueKey('wholesale-price-1')))
           .enabled,
       isTrue,
     );
-    await tester.ensureVisible(save);
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(submittedPath, endsWith('/pos/orders'));
@@ -855,9 +857,16 @@ void main() {
     await openMenu(tester, 'آخر فاتورة');
     await tester.pumpAndSettle();
 
-    final invoicePayment = find.widgetWithText(TextField, 'الدفعة');
-    await tester.ensureVisible(invoicePayment);
-    expect(tester.widget<TextField>(invoicePayment).enabled, isFalse);
+    await tester.tap(find.byKey(const Key('phone-payment-details')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('phone-paid-input')))
+          .enabled,
+      isFalse,
+    );
+    await tester.tap(find.byKey(const Key('phone-payment-apply')));
+    await tester.pumpAndSettle();
     await openMenu(tester, 'تعديل سند الفاتورة');
     await tester.pumpAndSettle();
     expect(find.text('تعديل سند الفاتورة'), findsOneWidget);
@@ -870,8 +879,10 @@ void main() {
     expect(submittedPath, endsWith('/pos/invoices/8/receipt'));
     expect(submitted?['amount'], 15);
     expect(find.byType(AlertDialog), findsNothing);
-    final save = find.widgetWithText(OutlinedButton, 'حفظ الفاتورة');
-    expect(tester.widget<OutlinedButton>(save).onPressed, isNotNull);
+    expect(
+      tester.widget<InkWell>(find.byKey(const Key('phone-save'))).onTap,
+      isNotNull,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
