@@ -8,6 +8,7 @@ import '../services/checkout_service.dart';
 import '../services/customer_service.dart';
 import '../services/wholesale_service.dart';
 import '../services/printer_service.dart';
+import '../models/offline_balance.dart';
 import '../models/sale_data.dart';
 import '../models/payment_summary.dart';
 import '../widgets/busy_button_content.dart';
@@ -303,6 +304,29 @@ class _WholesaleReceiptScreenState extends State<WholesaleReceiptScreen> {
     );
   }
 
+  /// A new voucher queued on the device, with the customer's balance before and after it from
+  /// the balance last read from the server and the customer's other operations waiting to sync.
+  Future<Map<String, dynamic>> _withOfflineBalance(
+    Map<String, dynamic> voucher,
+  ) async {
+    var pending = const <Map<String, dynamic>>[];
+    try {
+      pending = await ApiClient.offlineStore?.pendingOperations() ?? pending;
+    } catch (_) {
+      // Without the outbox the balance starts from the last one read.
+    }
+    final filled = OfflineBalance.fill(
+      {...voucher, 'type': 'receipt', 'customer_id': _customerId},
+      known: SaleData.number(_customer?['current_balance']),
+      pending: pending,
+    );
+    return {
+      ...voucher,
+      'previous_balance': ?filled['previous_balance'],
+      'current_balance': ?filled['current_balance'],
+    };
+  }
+
   Future<void> _save({bool print = false}) async {
     if (_locked) return;
     _busyAction = print ? 'save-print' : 'save';
@@ -336,11 +360,15 @@ class _WholesaleReceiptScreenState extends State<WholesaleReceiptScreen> {
       } catch (_) {}
       if (!mounted) return;
       if (result['success'] == true) {
+        var saved = Map<String, dynamic>.from(result['order']);
+        // Saved without internet: the voucher prints the customer's balance before and after
+        // as the device works it out (the server sends both online).
+        if (result['queued'] == true && !_editing) {
+          saved = await _withOfflineBalance(saved);
+          if (!mounted) return;
+        }
         setState(() {
-          _voucher = PaymentSummary.saved(
-            Map<String, dynamic>.from(result['order']),
-            receipt: true,
-          );
+          _voucher = PaymentSummary.saved(saved, receipt: true);
           final party = _voucher!['party'];
           if (party is Map) {
             final index = _customers.indexWhere(

@@ -91,4 +91,36 @@ void main() {
       3,
     );
   });
+
+  test('a receipt voucher above the balance leaves the customer in credit', () {
+    final voucher = OfflineBalance.fill(
+      {'id': 'local:b', 'type': 'receipt', 'customer_id': 7, 'amount': 1510},
+      known: 600,
+      pending: [
+        {
+          'result_key': 'order',
+          'order': {
+            'id': 'local:a',
+            'customer_id': 7,
+            'total': 910,
+            'paid_amount': 0,
+          },
+        },
+        {
+          'result_key': 'voucher',
+          'order': {'id': 'local:b', 'customer_id': 7, 'amount': 1510},
+        },
+      ],
+    );
+    expect(voucher['previous_balance'], 1510);
+    expect(voucher['current_balance'], 0);
+    expect(
+      OfflineBalance.fill({
+        'type': 'receipt',
+        'customer_id': 7,
+        'amount': 2000,
+      }, known: 1459)['current_balance'],
+      -541,
+    );
+  });
 }
