@@ -7,6 +7,7 @@ import '../widgets/invoice_pin_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 
+import '../models/offline_balance.dart';
 import '../models/product_catalog.dart';
 import '../models/sale_data.dart';
 import '../services/api_client.dart';
@@ -1223,8 +1224,13 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         );
         return null;
       }
-      final saved = Map<String, dynamic>.from(result['order'] as Map);
+      var saved = Map<String, dynamic>.from(result['order'] as Map);
       final queued = result['queued'] == true;
+      // Saved without internet: the device's copy prints the invoice's own total, the payment
+      // and the customer's balances as the device works them out (the server sends them online).
+      if (queued && editing == null) {
+        saved = await _withOfflineBalance({...saved, 'total': _total});
+      }
       // Made from a «طلبية»: back to the orders once the invoice is saved (and printed).
       final fromOrder = _customerOrderId != null && editing == null;
       unawaited(_refreshParties());
@@ -1366,6 +1372,24 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         },
         name: 'فاتورة مبيعات',
       );
+
+  /// A new invoice queued on the device, with the customer's previous and new balance from the
+  /// balance last read from the server and the customer's other sales still waiting to sync.
+  Future<Map<String, dynamic>> _withOfflineBalance(
+    Map<String, dynamic> order,
+  ) async {
+    var pending = const <Map<String, dynamic>>[];
+    try {
+      pending = await ApiClient.offlineStore?.pendingOperations() ?? pending;
+    } catch (_) {
+      // Without the outbox the balance starts from the last one read.
+    }
+    return OfflineBalance.fill(
+      order,
+      known: SaleData.number(_customer?['current_balance']),
+      pending: pending,
+    );
+  }
 
   /// The invoice and its lines as the device's receipt prints them.
   (Map<String, dynamic>, List<Map<String, dynamic>>) _receiptData(
