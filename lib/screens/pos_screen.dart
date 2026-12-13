@@ -970,12 +970,13 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     if (mounted) await _loadData();
   }
 
-  Future<void> _postCashOperation(
+  /// Saves a cash operation (expense or quick voucher); the result when it was saved.
+  Future<Map<String, dynamic>?> _postCashOperation(
     String endpoint,
     String resultKey,
     Map<String, dynamic> payload,
   ) async {
-    if (_isCheckingOut) return;
+    if (_isCheckingOut) return null;
     setState(() => _isCheckingOut = true);
     final service = CheckoutService(
       scope: [
@@ -993,34 +994,38 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     );
     try {
       if (CheckoutService.needsReview(await service.read())) {
-        if (!mounted) return;
+        if (!mounted) return null;
         final saved = await reviewOperation(context, service);
         if (mounted && saved != null) {
           _showMessage(
             'تم تسجيل نتيجة العملية السابقة. افتح النموذج مجدداً إذا أردت عملية جديدة.',
           );
         }
-        return;
+        return null;
       }
       final result = await service.checkout(
         payload: {'branch_id': _branchId, ...payload},
         receiptItems: [],
         cashierName: widget.user['name']?.toString() ?? 'كاشير',
       );
-      if (!mounted) return;
+      if (!mounted) return null;
       _showMessage(
         result['success'] == true
             ? 'تم حفظ العملية بنجاح'
             : result['message'].toString(),
         isError: result['success'] != true,
       );
-      if (result['success'] == true) await _loadData();
+      if (result['success'] == true) {
+        await _loadData();
+        return result;
+      }
     } catch (error) {
       if (mounted) _showMessage('تعذر إتمام العملية: $error', isError: true);
     } finally {
       if (mounted) setState(() => _isCheckingOut = false);
       _restoreBarcodeFocus();
     }
+    return null;
   }
 
   Future<void> _showExpenseDialog() async {
@@ -1063,11 +1068,77 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     );
     _restoreBarcodeFocus();
     if (entry == null || !mounted) return;
-    await _postCashOperation('vouchers/receipts', 'voucher', {
+    final customer = customerId == null
+        ? null
+        : _customers
+              .where((row) => SaleData.id(row['id']) == customerId)
+              .firstOrNull;
+    // The balance before the voucher: the list is read again once it is saved.
+    final known = SaleData.number(customer?['current_balance']);
+    final result = await _postCashOperation('vouchers/receipts', 'voucher', {
       'amount': entry.amount,
       'notes': entry.notes,
       'customer_id': customerId,
     });
+    if (result == null || !mounted) return;
+    await _printQuickReceipt(
+      result,
+      customerId: customerId,
+      customerName: customer?['name']?.toString(),
+      known: known,
+    );
+  }
+
+  /// Prints the quick «سند قبض» just saved, in the receipt voucher's layout, with the customer's
+  /// balance before and after it: the server's online, the device's own when saved offline.
+  Future<void> _printQuickReceipt(
+    Map<String, dynamic> result, {
+    required int? customerId,
+    required String? customerName,
+    required double? known,
+  }) async {
+    final saved = Map<String, dynamic>.from(result['order'] as Map? ?? {});
+    var pending = const <Map<String, dynamic>>[];
+    if (result['queued'] == true) {
+      try {
+        pending = await ApiClient.offlineStore?.pendingOperations() ?? pending;
+      } catch (_) {
+        // Without the outbox the balance starts from the last one read.
+      }
+    }
+    final voucher = OfflineBalance.fill(
+      {...saved, 'type': 'receipt', 'customer_id': customerId},
+      known: known,
+      pending: pending,
+    );
+    final amount = SaleData.number(voucher['amount']) ?? 0;
+    try {
+      await PrinterService.printReceipt(
+        order: {
+          ...voucher,
+          'document_title': 'سند قبض',
+          'invoice_number': voucher['voucher_number'],
+          'customer_name':
+              voucher['party']?['name'] ?? customerName ?? 'قبض عام',
+          'total': amount,
+          'subtotal': amount,
+          'paid_amount': amount,
+          'show_balances':
+              customerId != null && voucher['current_balance'] != null,
+          'store_name':
+              widget.user['branch']?['name'] ??
+              widget.user['branch_name'] ??
+              widget.user['tenant']?['name'] ??
+              widget.user['tenant_name'],
+        },
+        items: const [],
+        cashierName: widget.user['name']?.toString() ?? 'كاشير',
+      );
+    } catch (error) {
+      if (mounted) {
+        _showMessage('السند محفوظ؛ تعذرت الطباعة: $error', isError: true);
+      }
+    }
   }
 
   void _scanBarcode() {
