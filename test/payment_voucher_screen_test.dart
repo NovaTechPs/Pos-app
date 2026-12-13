@@ -12,12 +12,15 @@ import 'package:waslapos_app/widgets/customer_picker.dart';
 void main() {
   const user = {'id': 1, 'tenant_id': 1, 'branch_id': 4, 'name': 'كاشير'};
   late List<Map<String, dynamic>> sent;
+  // A server from before the voucher sent the supplier back.
+  var oldServer = false;
 
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
     await ApiClient.initialize();
     await ApiClient.saveSession(token: 'token', session: {'user': user});
     sent = [];
+    oldServer = false;
     ApiClient.client = MockClient((request) async {
       if (request.url.path.endsWith('/wholesale/parties')) {
         return http.Response(
@@ -48,7 +51,7 @@ void main() {
             'amount': '${body['amount']}',
             'party_id': body['supplier_id'],
             'expense_category': body['expense_category'],
-            if (body['supplier_id'] != null)
+            if (body['supplier_id'] != null && !oldServer)
               'party': {
                 'id': 7,
                 'name': 'مورد الخضار',
@@ -143,6 +146,24 @@ void main() {
     tester.widget<CustomerPicker>(find.byType(CustomerPicker)).onChanged(7);
     await tester.pumpAndSettle();
     expect(find.text('رصيد المورد: 380.00'), findsOneWidget);
+  });
+
+  testWidgets('a payment above what is owed: the balance goes into credit', (
+    tester,
+  ) async {
+    oldServer = true;
+    await open(tester);
+    tester.widget<CustomerPicker>(find.byType(CustomerPicker)).onChanged(7);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('payment-voucher-amount')),
+      '650',
+    );
+    await save(tester);
+    // Worked out on the device when the server does not send it: 500 - 650.
+    tester.widget<CustomerPicker>(find.byType(CustomerPicker)).onChanged(7);
+    await tester.pumpAndSettle();
+    expect(find.text('رصيد المورد: -150.00'), findsOneWidget);
   });
 
   testWidgets('working offline saves nothing and says why', (tester) async {

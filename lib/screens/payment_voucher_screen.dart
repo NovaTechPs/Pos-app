@@ -144,6 +144,9 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
         'العمل بدون إنترنت مفعّل؛ $_title يُحفظ على الخادم مباشرة. أوقفه ثم احفظ.',
       );
     }
+    // The supplier's balance before this payment, for a server that does not send it back.
+    final supplier = _expense ? null : _supplier;
+    final known = SaleData.number(supplier?['current_balance']);
     setState(() {
       _saving = true;
       _busyAction = print ? 'save-print' : 'save';
@@ -181,6 +184,17 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
         return;
       }
       final voucher = Map<String, dynamic>.from(data['voucher'] as Map);
+      if (supplier != null &&
+          known != null &&
+          SaleData.number((voucher['party'] as Map?)?['current_balance']) ==
+              null) {
+        // A payment lowers what is owed to the supplier.
+        voucher['party'] = {
+          ...supplier,
+          ...?voucher['party'] as Map?,
+          'current_balance': ((known - amount) * 100).roundToDouble() / 100,
+        };
+      }
       _saved = voucher;
       if (voucher['party'] is Map) {
         // The list shows the supplier's balance after this payment.
