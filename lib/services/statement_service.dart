@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../models/invoice_reference.dart';
 import 'pdf_theme.dart';
 
 import 'api_client.dart';
@@ -87,7 +88,9 @@ class StatementService {
                             t['date']?.toString() ?? '-',
                             t['type']?.toString() ?? '-',
                             t['amount']?.toString() ?? '0.00',
-                            t['notes']?.toString() ?? '-',
+                            t['notes'] == null
+                                ? '-'
+                                : InvoiceReference.compact(t['notes']),
                           ],
                         )
                         .toList(),

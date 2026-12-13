@@ -76,6 +76,40 @@ class SalesInvoiceService {
     ];
   }
 
+  /// «المحذوفات»: the deleted sales invoices the user may bring back, newest first.
+  Future<List<Map<String, dynamic>>> deleted(String search) async {
+    final response = await ApiClient.get(
+      Uri.parse('$baseUrl/pos/sales-invoices/deleted').replace(
+        queryParameters: {
+          if (search.trim().isNotEmpty) 'search': search.trim(),
+        },
+      ),
+    );
+    final data = await ApiException.decodeAsync(response);
+    return [
+      for (final invoice in data['invoices'] as List? ?? const [])
+        Map<String, dynamic>.from(invoice as Map),
+    ];
+  }
+
+  /// A deleted invoice with its lines, to restore it or copy it into a new invoice.
+  Future<Map<String, dynamic>> deletedInvoice(int orderId) async {
+    final response = await ApiClient.get(
+      Uri.parse('$baseUrl/pos/sales-invoices/deleted/$orderId'),
+    );
+    final data = await ApiException.decodeAsync(response);
+    return Map<String, dynamic>.from(data['invoice'] as Map);
+  }
+
+  /// «حركة الصنف»: the product's sales, returns and purchases in the branch.
+  Future<Map<String, dynamic>> movement(int productId, int branchId) async {
+    final response = await ApiClient.get(
+      Uri.parse('$baseUrl/pos/products/$productId/movement')
+          .replace(queryParameters: {'branch_id': '$branchId'}),
+    );
+    return Map<String, dynamic>.from(await ApiException.decodeAsync(response));
+  }
+
   /// A receipt voucher on a saved invoice, or [paymentId]'s receipt changed;
   /// returns the invoice as it is now.
   Future<Map<String, dynamic>> settle(

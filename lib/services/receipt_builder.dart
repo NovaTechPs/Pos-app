@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
@@ -66,7 +67,9 @@ abstract final class ReceiptBuilder {
   }) async {
     order = PaymentSummary.saved(order, receipt: order['type'] == 'receipt');
     items = mergeLines(items);
-    final theme = await PdfTheme.load();
+    final theme = order['type'] == 'receipt'
+        ? await PdfTheme.load()
+        : await PdfTheme.receipt();
     final invoice = InvoiceReference.receipt(order);
     final doc = pw.Document(title: 'فاتورة $invoice');
     final currency = order['currency']?.toString() ?? '₪';
@@ -97,55 +100,97 @@ abstract final class ReceiptBuilder {
         fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
       ),
     );
-    pw.Widget cell(String value, {bool heading = false, bool rtl = false}) =>
-        pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(horizontal: 1, vertical: 3),
-          child: text(
-            value,
-            size: heading ? 10 : 10,
-            bold: true,
-            color: PdfColors.black,
-            direction: heading || rtl
-                ? pw.TextDirection.rtl
-                : pw.TextDirection.ltr,
-          ),
-        );
+    // Sizes follow the web receipt's CSS pixels (thermal-receipt.blade.php): 1px = .75pt.
+    double px(double value) => value * .75;
+    // Web cells: «padding: 3px 2px», a 1px black border, centred, regular weight.
+    pw.Widget cell(String value, {bool heading = false}) => pw.Padding(
+      padding: pw.EdgeInsets.symmetric(horizontal: px(2), vertical: px(3)),
+      child: text(
+        value,
+        size: px(heading ? 13 : 12),
+        bold: heading,
+        color: PdfColors.black,
+        direction: heading ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+      ),
+    );
     const lines = PdfColors.black;
-    // As on the web receipt: each total sits centred in its own framed row,
-    // «الصافي للدفع» in a heavier frame.
+    // As on the web receipt: each total sits centred in its own framed row with a bold
+    // value, «الصافي للدفع» bold in a 2px frame.
     pw.Widget summary(
       String label,
       String value, {
       bool prominent = false,
       String? unit,
     }) => pw.Container(
-      margin: const pw.EdgeInsets.only(top: 5),
+      margin: pw.EdgeInsets.symmetric(vertical: px(prominent ? 4 : 3)),
       padding: pw.EdgeInsets.symmetric(
-        vertical: prominent ? 7 : 5,
-        horizontal: 4,
+        vertical: px(prominent ? 4 : 3),
+        horizontal: px(6),
       ),
       decoration: pw.BoxDecoration(
-        border: pw.Border.all(color: lines, width: prominent ? 1.8 : .9),
+        border: pw.Border.all(color: lines, width: px(prominent ? 2 : 1)),
       ),
       child: pw.Row(
         mainAxisAlignment: pw.MainAxisAlignment.center,
         children: [
-          text(label, size: prominent ? 13 : 11),
+          text(label, size: px(prominent ? 13 : 12), bold: prominent),
           // A bracketed unit inside Arabic text flips its brackets.
           if (unit != null)
             text(
               ' ($unit)',
-              size: prominent ? 13 : 11,
+              size: px(prominent ? 13 : 12),
+              bold: prominent,
               direction: pw.TextDirection.ltr,
             ),
-          text(' : ', size: prominent ? 13 : 11),
+          text(' : ', size: px(prominent ? 13 : 12), bold: prominent),
           text(
             value,
-            size: prominent ? 14 : 11,
+            size: px(prominent ? 14 : 12),
             direction: pw.TextDirection.ltr,
           ),
         ],
       ),
+    );
+    // The web prints a long item name on one line, cut with «…» (text-overflow: ellipsis).
+    const contentWidth = (printableWidthMm - 3) * PdfPageFormat.mm;
+    final nameWidth = contentWidth * .47 - px(2) * 2 - 1;
+    final nameStyle = pw.TextStyle(fontSize: px(13));
+    pw.Widget itemName(String name) => pw.Builder(
+      builder: (context) {
+        double width(String value) {
+          final probe = pw.Text(
+            value,
+            style: nameStyle,
+            softWrap: false,
+            textDirection: pw.TextDirection.rtl,
+          );
+          probe.layout(context, const pw.BoxConstraints());
+          return probe.box!.width;
+        }
+
+        var fitted = name;
+        if (width(name) > nameWidth) {
+          var low = 0, high = name.length;
+          while (low < high) {
+            final mid = (low + high + 1) ~/ 2;
+            if (width('${name.substring(0, mid).trimRight()}…') <= nameWidth) {
+              low = mid;
+            } else {
+              high = mid - 1;
+            }
+          }
+          fitted = '${name.substring(0, low).trimRight()}…';
+        }
+        return pw.Text(
+          fitted,
+          softWrap: false,
+          maxLines: 1,
+          overflow: pw.TextOverflow.clip,
+          textDirection: pw.TextDirection.rtl,
+          textAlign: pw.TextAlign.right,
+          style: nameStyle,
+        );
+      },
     );
     String date(DateTime value) =>
         '${value.year}/${value.month.toString().padLeft(2, '0')}/${value.day.toString().padLeft(2, '0')}';
@@ -200,6 +245,19 @@ abstract final class ReceiptBuilder {
         : const <(String, String)>[];
     final discount =
         SaleData.number(order['discount'] ?? order['discount_amount']) ?? 0;
+    final deliveryFee = order['type'] == 'receipt'
+        ? 0.0
+        : SaleData.number(order['delivery_fee']) ?? 0;
+    // As on the web: the sale's «الزبون» line is for a customer account only; a typed
+    // recipient or delivery name is not one.
+    final printedCustomer =
+        customer != null &&
+            !_walkInNames.contains('$customer'.trim()) &&
+            (order['type'] == 'purchase' ||
+                order['party'] != null ||
+                order['customer_id'] != null)
+        ? customer
+        : null;
     final balanceDirection = order['party']?['type'] == 'supplier' ? -1 : 1;
     final previousBalance = currentBalance == null
         ? null
@@ -264,66 +322,105 @@ abstract final class ReceiptBuilder {
                 amountLabel: '${order['amount_label'] ?? 'الدفعة المستلمة:'}',
                 showBalances: order['show_balances'] != false,
               )
-            // The invoice follows the web receipt: store, thanks, title, then
-            // number / date / time, the lines table, framed totals, a barcode
-            // of the invoice number and the printing time.
+            // The invoice is the web receipt (thermal-receipt.blade.php) block for block:
+            // store, notice, title; number / date / time; customer; delivery details;
+            // the lines table; framed totals; notes; barcode; printing time.
             : pw.Column(
                 mainAxisSize: pw.MainAxisSize.min,
                 crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                 children: [
-                  if (storeName != null && storeName.isNotEmpty)
-                    text(storeName, size: 15),
-                  pw.SizedBox(height: 2),
-                  text('شكراً لتعاملكم معنا', size: 10, bold: false),
-                  text(title, size: 10, bold: false),
-                  pw.SizedBox(height: 6),
-                  pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                    children: [
-                      text(invoice, size: 10, direction: pw.TextDirection.ltr),
-                      text(
-                        created == null ? 'غير متوفر' : date(created),
-                        size: 10,
-                        direction: pw.TextDirection.ltr,
-                      ),
-                      text(
-                        created == null ? '' : time(created),
-                        size: 10,
-                        direction: pw.TextDirection.ltr,
-                      ),
-                    ],
+                  text(
+                    storeName?.isNotEmpty == true ? storeName! : 'نقطة البيع',
+                    size: px(12),
                   ),
-                  pw.SizedBox(height: 5),
-                  if (customer != null &&
-                      !_walkInNames.contains('$customer'.trim()))
-                    text(
-                      '${order['type'] == 'purchase' ? 'المورد' : 'الزبون'}: $customer',
-                      size: 10,
+                  for (final line in [
+                    '${order['store_address'] ?? ''}'.trim(),
+                    '${order['store_phone'] ?? ''}'.trim(),
+                  ])
+                    if (line.isNotEmpty)
+                      text(
+                        line,
+                        size: px(9),
+                        bold: false,
+                        direction: line == '${order['store_phone']}'.trim()
+                            ? pw.TextDirection.ltr
+                            : null,
+                      ),
+                  text(
+                    '${order['notice'] ?? ''}'.trim().isNotEmpty
+                        ? '${order['notice']}'.trim()
+                        : 'شكراً لتعاملكم معنا',
+                    size: px(9),
+                    bold: false,
+                  ),
+                  pw.SizedBox(height: px(1)),
+                  text(title, size: px(10)),
+                  pw.SizedBox(height: px(4)),
+                  pw.Padding(
+                    padding: pw.EdgeInsets.symmetric(horizontal: px(2)),
+                    child: pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                      children: [
+                        text(
+                          invoice,
+                          size: px(11),
+                          bold: false,
+                          direction: pw.TextDirection.ltr,
+                        ),
+                        text(
+                          created == null ? '' : date(created),
+                          size: px(11),
+                          bold: false,
+                          direction: pw.TextDirection.ltr,
+                        ),
+                        text(
+                          created == null ? '' : time(created),
+                          size: px(11),
+                          bold: false,
+                          direction: pw.TextDirection.ltr,
+                        ),
+                      ],
                     ),
+                  ),
+                  pw.SizedBox(height: px(3)),
+                  if (printedCustomer != null) ...[
+                    pw.Padding(
+                      padding: pw.EdgeInsets.symmetric(horizontal: px(2)),
+                      child: pw.Text(
+                        '${order['type'] == 'purchase' ? 'المورد' : 'الزبون'}: $printedCustomer',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(fontSize: px(11)),
+                      ),
+                    ),
+                    pw.SizedBox(height: px(3)),
+                  ],
                   if (delivery.isNotEmpty)
                     pw.Container(
-                      margin: const pw.EdgeInsets.only(top: 3, bottom: 4),
-                      padding: const pw.EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 3,
+                      margin: pw.EdgeInsets.only(bottom: px(5)),
+                      padding: pw.EdgeInsets.symmetric(
+                        horizontal: px(6),
+                        vertical: px(4),
                       ),
                       decoration: pw.BoxDecoration(
                         border: pw.Border.all(
                           color: lines,
-                          width: .8,
+                          width: px(1),
                           style: pw.BorderStyle.dashed,
                         ),
                       ),
                       child: pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                         children: [
-                          // The bold receipt font drops some final letters (ت), so this heading prints regular.
-                          text('معلومات التوصيل', size: 10, bold: false),
+                          text('معلومات التوصيل', size: px(13)),
+                          pw.SizedBox(height: px(2)),
                           for (final row in delivery)
                             pw.Text(
                               '${row.$1}: ${row.$2}',
                               textAlign: pw.TextAlign.right,
-                              style: const pw.TextStyle(fontSize: 10),
+                              style: pw.TextStyle(
+                                fontSize: px(13),
+                                lineSpacing: px(13) * .5,
+                              ),
                             ),
                         ],
                       ),
@@ -332,18 +429,17 @@ abstract final class ReceiptBuilder {
                     text('فاتورة محلية غير معتمدة - تحتاج مراجعة', bold: true)
                   else if (order['offline_pending'] == true)
                     text('نسخة محلية - بانتظار المزامنة', size: 8),
-                  pw.SizedBox(height: 3),
-                  // Columns are listed left to right: مبلغ | سعر | ك | الصنف | #.
+                  // Columns are listed left to right: مبلغ | سعر | ك | الصنف | #, at the web's widths.
                   pw.Table(
-                    border: pw.TableBorder.all(color: lines, width: .8),
+                    border: pw.TableBorder.all(color: lines, width: px(1)),
                     defaultVerticalAlignment:
                         pw.TableCellVerticalAlignment.middle,
-                    columnWidths: {
-                      0: const pw.FlexColumnWidth(1.25),
-                      1: const pw.FlexColumnWidth(1.15),
-                      2: const pw.FlexColumnWidth(.6),
-                      3: const pw.FlexColumnWidth(2.6),
-                      4: const pw.FlexColumnWidth(.45),
+                    columnWidths: const {
+                      0: pw.FlexColumnWidth(19),
+                      1: pw.FlexColumnWidth(17),
+                      2: pw.FlexColumnWidth(9),
+                      3: pw.FlexColumnWidth(47),
+                      4: pw.FlexColumnWidth(8),
                     },
                     children: [
                       pw.TableRow(
@@ -370,19 +466,11 @@ abstract final class ReceiptBuilder {
                             cell(amount(price)),
                             cell(quantity(count)),
                             pw.Padding(
-                              padding: const pw.EdgeInsets.symmetric(
-                                vertical: 3,
-                                horizontal: 3,
+                              padding: pw.EdgeInsets.symmetric(
+                                vertical: px(3),
+                                horizontal: px(2),
                               ),
-                              child: pw.Text(
-                                name,
-                                textDirection: pw.TextDirection.rtl,
-                                textAlign: pw.TextAlign.right,
-                                style: pw.TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: pw.FontWeight.bold,
-                                ),
-                              ),
+                              child: itemName(name),
                             ),
                             cell('${entry.key + 1}'),
                           ],
@@ -390,13 +478,18 @@ abstract final class ReceiptBuilder {
                       }),
                     ],
                   ),
-                  pw.SizedBox(height: 2),
+                  pw.SizedBox(height: px(4)),
                   summary('مجموع الكميات', quantity(quantities)),
                   summary(
                     'المجموع',
-                    amount(discount.abs() > .004 ? total + discount : total),
+                    amount(
+                      SaleData.number(order['subtotal']) ??
+                          total + discount - deliveryFee,
+                    ),
                   ),
-                  if (discount.abs() > .004) summary('الخصم', amount(discount)),
+                  if (discount.abs() > .001) summary('الخصم', amount(discount)),
+                  if (deliveryFee.abs() > .001)
+                    summary('التوصيل', amount(deliveryFee)),
                   summary(
                     'الصافي للدفع',
                     amount(total),
@@ -405,49 +498,41 @@ abstract final class ReceiptBuilder {
                   ),
                   // A customer account also prints the payment and its balances.
                   if (currentBalance != null) ...[
-                    summary('الدفعة', amount(paid ?? 0)),
+                    summary('دفعة', amount(paid ?? 0)),
                     summary('رصيد سابق', amount(previousBalance ?? 0)),
-                    summary(
-                      'رصيد جديد',
-                      amount(currentBalance),
-                      prominent: true,
+                    summary('رصيد جديد', amount(currentBalance)),
+                  ],
+                  if (invoiceNotes.isNotEmpty)
+                    pw.Padding(
+                      padding: pw.EdgeInsets.symmetric(vertical: px(3)),
+                      child: text(
+                        'ملاحظات : $invoiceNotes',
+                        size: px(11),
+                        bold: false,
+                      ),
                     ),
-                  ],
-                  if (invoiceNotes.isNotEmpty) ...[
-                    pw.SizedBox(height: 6),
-                    text('ملاحظات: $invoiceNotes', size: 10, bold: false),
-                  ],
-                  if (barcodeData != null) ...[
-                    pw.SizedBox(height: 6),
+                  pw.SizedBox(height: px(8)),
+                  if (barcodeData != null)
                     pw.Center(
+                      // The web draws the bars 32px high, each module as wide as the
+                      // 40-unit-high view box allows, at most 80% of the roll.
                       child: pw.BarcodeWidget(
                         barcode: pw.Barcode.code128(),
                         data: barcodeData,
                         drawText: false,
-                        width: 45 * PdfPageFormat.mm,
-                        height: 12 * PdfPageFormat.mm,
+                        width: math.min(
+                          contentWidth * .8,
+                          px(32) * (11 * (barcodeData.length + 3) + 2) / 40,
+                        ),
+                        height: px(32),
                       ),
                     ),
-                  ],
-                  pw.SizedBox(height: 4),
-                  pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.center,
-                    children: [
-                      text('تاريخ ووقت الطباعة ', size: 9, bold: false),
-                      text(
-                        '${date(printed)} ${time(printed)}',
-                        size: 9,
-                        bold: false,
-                        direction: pw.TextDirection.ltr,
-                      ),
-                    ],
-                  ),
-                  pw.SizedBox(height: 3),
+                  pw.SizedBox(height: px(2)),
                   text(
-                    'WaslaPOS — ${printed.year} © جميع الحقوق محفوظة',
-                    size: 7,
+                    'تاريخ ووقت الطباعة ${date(printed)} ${time(printed)}',
+                    size: px(9),
                     bold: false,
-                    color: PdfColors.grey700,
+                    direction: pw.TextDirection.rtl,
                   ),
                 ],
               ),

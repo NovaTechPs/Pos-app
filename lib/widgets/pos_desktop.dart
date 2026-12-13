@@ -12,23 +12,28 @@ abstract final class _Web {
   static const slate700 = Color(0xFF334155);
   static const slate800 = Color(0xFF1E293B);
   static const slate900 = Color(0xFF0F172A);
+  static const slate950 = Color(0xFF020617);
   static const blue50 = Color(0xFFEFF6FF);
   static const blue200 = Color(0xFFBFDBFE);
   static const blue500 = Color(0xFF3B82F6);
   static const blue600 = Color(0xFF2563EB);
   static const blue700 = Color(0xFF1D4ED8);
-  static const blue800 = Color(0xFF1E40AF);
   static const indigo50 = Color(0xFFEEF2FF);
   static const indigo100 = Color(0xFFE0E7FF);
+  static const indigo200 = Color(0xFFC7D2FE);
   static const indigo500 = Color(0xFF6366F1);
+  static const indigo600 = Color(0xFF4F46E5);
   static const indigo700 = Color(0xFF4338CA);
+  static const indigo800 = Color(0xFF3730A3);
   static const emerald50 = Color(0xFFECFDF5);
   static const emerald200 = Color(0xFFA7F3D0);
   static const emerald500 = Color(0xFF10B981);
   static const emerald600 = Color(0xFF059669);
   static const emerald700 = Color(0xFF047857);
+  static const emerald800 = Color(0xFF065F46);
   static const green50 = Color(0xFFF0FDF4);
   static const green200 = Color(0xFFBBF7D0);
+  static const green600 = Color(0xFF16A34A);
   static const green700 = Color(0xFF15803D);
   static const red50 = Color(0xFFFEF2F2);
   static const red200 = Color(0xFFFECACA);
@@ -43,9 +48,11 @@ abstract final class _Web {
   static const amber50 = Color(0xFFFFFBEB);
   static const amber200 = Color(0xFFFDE68A);
   static const amber300 = Color(0xFFFCD34D);
+  static const amber800 = Color(0xFF92400E);
   static const amber700 = Color(0xFFB45309);
   static const violet50 = Color(0xFFF5F3FF);
   static const violet200 = Color(0xFFDDD6FE);
+  static const violet600 = Color(0xFF7C3AED);
   static const violet700 = Color(0xFF6D28D9);
   static const fuchsia600 = Color(0xFFC026D3);
 
@@ -123,6 +130,55 @@ extension _ReferenceDesktop on _PosWorkspaceState {
   static const _line = _Web.slate200;
   static const _slate = _Web.slate900;
 
+  /// A web payment-method button: indigo with a soft shadow when picked, white otherwise.
+  Widget _methodButton(String value, String label, {required bool selected}) {
+    final enabled = widget.viewingInvoiceNumber == null;
+    return Opacity(
+      opacity: enabled ? 1 : .5,
+      child: Container(
+        key: Key('pos-method-$value'),
+        height: 38,
+        decoration: BoxDecoration(
+          color: selected ? _Web.indigo600 : Colors.white,
+          border: Border.all(
+            color: selected ? _Web.indigo600 : _Web.slate200,
+            width: .8,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: selected
+              ? const [
+                  BoxShadow(
+                    color: Color(0x0D000000),
+                    blurRadius: 2,
+                    offset: Offset(0, 1),
+                  ),
+                ]
+              : null,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: enabled ? () => widget.onPayment(value) : null,
+            borderRadius: BorderRadius.circular(12),
+            hoverColor: selected ? null : _Web.indigo50,
+            child: Center(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _Web.text(
+                  11.2,
+                  weight: FontWeight.w900,
+                  color: selected ? Colors.white : _Web.slate700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// One web toolbar button: an optional glyph, the label and an optional key badge.
   Widget _webButton(
     String label, {
@@ -135,6 +191,9 @@ extension _ReferenceDesktop on _PosWorkspaceState {
     Color background = _Web.blue600,
     Color foreground = Colors.white,
     Color? border,
+    Color? kbdColor,
+    Color? kbdTextColor,
+    Color? subColor,
     double height = 42,
     double fontSize = 12,
     Color? disabledBackground,
@@ -150,9 +209,11 @@ extension _ReferenceDesktop on _PosWorkspaceState {
         : Container(
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
             decoration: BoxDecoration(
-              color: ink == Colors.white
-                  ? Colors.black.withValues(alpha: .22)
-                  : _Web.slate800.withValues(alpha: enabled ? 1 : .35),
+              color:
+                  kbdColor ??
+                  (ink == Colors.white
+                      ? Colors.black.withValues(alpha: .22)
+                      : _Web.slate800.withValues(alpha: enabled ? 1 : .35)),
               borderRadius: BorderRadius.circular(4),
             ),
             child: Text(
@@ -160,7 +221,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
               style: _Web.text(
                 twoLines ? 8 : 9,
                 weight: FontWeight.w900,
-                color: Colors.white,
+                color: kbdTextColor ?? Colors.white,
                 mono: true,
               ),
             ),
@@ -197,7 +258,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   style: _Web.text(
                     8,
                     weight: FontWeight.w700,
-                    color: ink.withValues(alpha: .8),
+                    color: subColor ?? ink.withValues(alpha: .8),
                   ),
                 )
               else
@@ -295,6 +356,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
 
   Widget _matchedToolbar(bool ready) {
     const gap = SizedBox(width: 8);
+    final viewing = widget.viewingInvoiceNumber != null;
     final shiftOpen = widget.shiftId != null;
     final hasLines = widget.cart.isNotEmpty;
     final today = DateTime.now();
@@ -333,6 +395,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   'بحث',
                   onTap: _searchInvoice,
                   trailing: '⌕',
+                  background: _Web.indigo600,
                   flex: 72,
                 ),
                 gap,
@@ -340,8 +403,8 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   'السابقة',
                   flex: 81,
                   onTap: widget.actions['الفاتورة السابقة'],
-                  trailing: '←',
-                  fontSize: 10,
+                  icon: '←',
+                  fontSize: 11,
                   background: Colors.white,
                   foreground: _Web.slate700,
                   border: _line,
@@ -350,9 +413,12 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                 _webButton(
                   'التالية',
                   flex: 71,
-                  onTap: widget.actions['الفاتورة التالية'],
+                  // As on the web, «التالية» waits for a saved invoice to step from.
+                  onTap: widget.viewingInvoiceNumber == null
+                      ? null
+                      : widget.actions['الفاتورة التالية'],
                   trailing: '→',
-                  fontSize: 10,
+                  fontSize: 11,
                   background: Colors.white,
                   foreground: _Web.slate700,
                   border: _line,
@@ -361,16 +427,29 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                 _webButton(
                   'إضافة هدية',
                   flex: 116,
-                  onTap: widget.actions['إضافة هدية'],
-                  icon: '🎁',
+                  onTap:
+                      widget.viewingInvoiceNumber != null || widget.returnMode
+                      ? null
+                      : widget.actions['إضافة هدية'],
+                  iconWidget: const Icon(
+                    Icons.card_giftcard,
+                    size: 16,
+                    color: Colors.white,
+                  ),
                   background: _Web.fuchsia600,
                 ),
                 gap,
                 _webButton(
                   'حذف الفاتورة',
                   flex: 105,
-                  onTap: widget.actions['حذف الفاتورة'],
-                  sub: 'اختر فاتورة محفوظة',
+                  // As on the web: only a saved invoice on screen can be deleted, and the
+                  // hint under the label shows only while there is none.
+                  onTap: widget.viewingInvoiceNumber == null
+                      ? null
+                      : widget.actions['حذف الفاتورة'],
+                  sub: widget.viewingInvoiceNumber == null
+                      ? 'اختر فاتورة محفوظة'
+                      : null,
                   background: _Web.red600,
                 ),
                 gap,
@@ -378,10 +457,22 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   'فاتورة جديدة',
                   flex: 130,
                   onTap: widget.actions['فاتورة جديدة'] ?? widget.onClear,
-                  iconWidget: const Icon(
-                    Icons.add_circle,
-                    size: 18,
-                    color: Colors.white,
+                  iconWidget: Container(
+                    width: 20,
+                    height: 20,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .2),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '+',
+                      style: _Web.text(
+                        16,
+                        weight: FontWeight.w900,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
                   background: _Web.emerald600,
                 ),
@@ -391,7 +482,11 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                     'مصروف من الصندوق',
                     flex: 169,
                     onTap: widget.actions['تسجيل مصروف'],
-                    icon: '−',
+                    iconWidget: const Icon(
+                      Icons.remove_circle_outline,
+                      size: 16,
+                      color: Colors.white,
+                    ),
                     background: _Web.rose600,
                   ),
                 ],
@@ -408,12 +503,12 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                 ValueListenableBuilder<bool>(
                   valueListenable: ApiClient.offline,
                   builder: (_, offline, _) => _webButton(
-                    offline ? 'أوفلاين / Offline' : 'Online / أونلاين',
+                    offline ? 'أوفلاين / Offline' : 'أونلاين / Online',
                     flex: 119,
                     onTap: widget.actions['المزامنة'] ?? () {},
                     iconWidget: Container(
-                      width: 9,
-                      height: 9,
+                      width: 10,
+                      height: 10,
                       decoration: BoxDecoration(
                         color: offline
                             ? const Color(0xFFF59E0B)
@@ -422,8 +517,8 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                       ),
                     ),
                     background: offline ? _Web.amber50 : _Web.emerald50,
-                    foreground: offline ? _Web.amber700 : _Web.emerald700,
-                    border: offline ? _Web.amber200 : _Web.emerald200,
+                    foreground: offline ? _Web.amber800 : _Web.emerald800,
+                    border: offline ? _Web.amber300 : _Web.emerald200,
                   ),
                 ),
                 gap,
@@ -434,9 +529,9 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                       widget.actions['مرتجع'] ??
                       widget.actions['مرتجعات المبيعات'],
                   icon: '↩',
-                  background: widget.returnMode ? _Web.red600 : Colors.white,
+                  background: widget.returnMode ? _Web.rose600 : Colors.white,
                   foreground: widget.returnMode ? Colors.white : _Web.slate700,
-                  border: widget.returnMode ? _Web.red600 : _line,
+                  border: widget.returnMode ? _Web.rose500 : _line,
                 ),
                 gap,
                 _webButton(
@@ -444,17 +539,20 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   flex: 94,
                   onTap: hasLines ? widget.actions['التكلفة'] : null,
                   icon: '◇',
-                  background: _Web.blue50,
-                  foreground: _Web.blue700,
-                  border: _Web.blue200,
+                  background: _Web.indigo50,
+                  foreground: _Web.indigo700,
+                  border: _Web.indigo200,
                 ),
                 gap,
                 _webButton(
                   'تعليق',
                   flex: 117,
-                  onTap: ready ? widget.onHold : null,
-                  icon: '↻',
+                  onTap: ready && widget.viewingInvoiceNumber == null
+                      ? widget.onHold
+                      : null,
+                  iconWidget: const Icon(Icons.pause, size: 16, color: _slate),
                   shortcut: 'F2',
+                  kbdColor: _Web.amber700,
                   background: _Web.amber300,
                   foreground: _slate,
                   border: _Web.amber300,
@@ -465,6 +563,7 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   flex: 96,
                   onTap: widget.onHeld,
                   shortcut: 'F1',
+                  kbdColor: _Web.slate950,
                   background: _Web.slate800,
                 ),
                 gap,
@@ -472,8 +571,14 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   'الأصناف',
                   flex: 138,
                   onTap: widget.onProducts ?? () => widget.onCategory(null),
-                  icon: '📦',
+                  iconWidget: const Icon(
+                    Icons.inventory_2_outlined,
+                    size: 16,
+                    color: Colors.white,
+                  ),
                   shortcut: 'F10',
+                  kbdColor: _Web.indigo800,
+                  background: _Web.indigo600,
                 ),
               ],
             ),
@@ -591,11 +696,14 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                     ),
                   ),
                 ),
+                // As the web's invoice buttons: drawn icons, a coloured hint under each label,
+                // and a saved invoice's «حفظ وطباعة» turned into «طباعة».
                 for (final button in [
                   _webButton(
-                    widget.viewingInvoiceNumber != null ? 'تعديل' : 'حفظ',
+                    viewing ? 'تعديل' : 'حفظ',
                     onTap: ready ? widget.actions['حفظ'] : null,
                     shortcut: 'F3',
+                    kbdColor: _Web.slate700,
                     height: 45,
                     fontSize: 11.2,
                     twoLines: true,
@@ -604,13 +712,18 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                     disabledForeground: _Web.slate400,
                   ),
                   _webButton(
-                    'حفظ وطباعة',
+                    viewing ? 'طباعة' : 'حفظ وطباعة',
                     onTap: ready ? widget.actions['حفظ وطباعة'] : null,
-                    shortcut: 'F6',
+                    shortcut: viewing ? null : 'F6',
+                    kbdColor: Colors.black.withValues(alpha: .2),
+                    sub: viewing ? 'الفاتورة محفوظة' : null,
+                    subColor: Colors.white.withValues(alpha: .8),
                     height: 45,
                     fontSize: 11.2,
                     twoLines: true,
-                    background: _Web.emerald600,
+                    background: widget.returnMode
+                        ? _Web.rose600
+                        : _Web.emerald600,
                     disabledBackground: _line,
                     disabledForeground: _Web.slate400,
                   ),
@@ -620,6 +733,8 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                         ? (widget.actions['فاتورة جديدة'] ?? widget.onClear)
                         : null,
                     shortcut: 'F4',
+                    kbdColor: _Web.slate200,
+                    kbdTextColor: _Web.slate600,
                     height: 45,
                     fontSize: 11.2,
                     twoLines: true,
@@ -630,8 +745,13 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   _webButton(
                     'PDF',
                     onTap: widget.actions['PDF'],
-                    icon: '📄',
+                    iconWidget: const Icon(
+                      Icons.file_download_outlined,
+                      size: 16,
+                      color: _Web.red700,
+                    ),
                     sub: 'فاتورة',
+                    subColor: _Web.red600,
                     height: 45,
                     fontSize: 11.2,
                     background: _Web.red50,
@@ -641,8 +761,13 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   _webButton(
                     'نسخ',
                     onTap: hasLines ? widget.actions['نسخ'] : null,
-                    icon: '📋',
+                    iconWidget: const Icon(
+                      Icons.file_copy_outlined,
+                      size: 16,
+                      color: _Web.violet700,
+                    ),
                     sub: 'فاتورة جديدة',
+                    subColor: _Web.violet600,
                     height: 45,
                     fontSize: 11.2,
                     background: _Web.violet50,
@@ -652,8 +777,13 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                   _webButton(
                     'واتساب',
                     onTap: widget.actions['واتساب'],
-                    icon: '🟢',
+                    iconWidget: const Icon(
+                      Icons.forum_outlined,
+                      size: 16,
+                      color: _Web.green700,
+                    ),
                     sub: 'حفظ وإرسال',
+                    subColor: _Web.green600,
                     height: 45,
                     fontSize: 11.2,
                     background: _Web.green50,
@@ -732,10 +862,60 @@ extension _ReferenceDesktop on _PosWorkspaceState {
         ),
       );
 
+  /// The web's picked-customer button: indigo, the name over the phone, or «بدون رقم هاتف».
+  Widget _pickedCustomer(String name) {
+    final customer = widget.customers
+        .whereType<Map>()
+        .where((party) => SaleData.id(party['id']) == widget.customerId)
+        .firstOrNull;
+    final phone = '${customer?['phone'] ?? ''}'.trim();
+    return Container(
+      key: const Key('pos-customer-pick'),
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: _Web.indigo50,
+        border: Border.all(color: _Web.indigo200, width: .8),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _Web.text(
+              11.5,
+              weight: FontWeight.w900,
+              color: _Web.indigo800,
+            ),
+          ),
+          Text(
+            phone.isEmpty ? 'بدون رقم هاتف' : phone,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textDirection: phone.isEmpty ? null : TextDirection.ltr,
+            style: _Web.text(
+              10,
+              weight: FontWeight.w700,
+              color: phone.isEmpty ? _Web.rose500 : _Web.indigo500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _referencePayment() {
-    final paidEntered = _paid.text.trim().isNotEmpty;
-    final change = _paidAmount - widget.total;
-    final owing = paidEntered && change < -.005;
+    final viewing = widget.viewingInvoiceNumber != null;
+    // As on the web: what is still due (even before anything is typed), else the change.
+    final due = widget.total.abs();
+    final paid = SaleData.number(_paid.text) ?? 0;
+    final remaining = math.max(0.0, due - paid);
+    final owing = remaining > .005;
+    final change = due <= 0 ? 0.0 : math.max(0.0, paid - due);
     return Container(
       key: const Key('pos-payment-footer'),
       // As on the web, the recipient name sits beside the customer button, so the row stays short
@@ -759,114 +939,201 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                 border: Border.all(color: _line, width: .8),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('الزبون', style: _Web.text(10, weight: FontWeight.w900)),
-                  const SizedBox(height: 6),
-                  Row(
+              // As on the web: «الزبون» with «إزالة الزبون» beside it once one is picked, then the
+              // customer button (name and phone, or «👤 إضافة زبون للفاتورة») beside the recipient
+              // name; all locked while a saved invoice is only viewed.
+              child: IgnorePointer(
+                ignoring: viewing,
+                child: Opacity(
+                  opacity: viewing ? .6 : 1,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: CustomerPicker(
-                          customers: widget.customers,
-                          value: widget.customerId,
-                          placeholder: 'إضافة زبون للفاتورة',
-                          onRefresh: widget.onRefreshCustomers,
-                          onChanged: widget.onCustomer,
-                          webDialog: true,
-                          appearance: (name, chosen) => Container(
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              border: Border.all(
-                                color: _Web.blue200,
-                                width: .8,
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  '👤',
-                                  style: _Web.text(12, color: _Web.blue700),
+                      SizedBox(
+                        height: 20,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'الزبون',
+                                style: _Web.text(
+                                  10,
+                                  weight: FontWeight.w900,
+                                  color: _Web.slate800,
                                 ),
-                                const SizedBox(width: 6),
-                                Flexible(
+                              ),
+                            ),
+                            // As the web's «كشف حساب الزبون» link: the picked customer's statement.
+                            if (widget.customerId != null &&
+                                widget.actions['كشف حساب العميل'] != null) ...[
+                              InkWell(
+                                key: const Key('pos-customer-statement'),
+                                onTap: widget.actions['كشف حساب العميل'],
+                                borderRadius: BorderRadius.circular(6),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 1,
+                                  ),
                                   child: Text(
-                                    name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    'كشف حساب الزبون',
                                     style: _Web.text(
-                                      12,
-                                      weight: FontWeight.w900,
-                                      color: _Web.blue700,
+                                      10,
+                                      weight: FontWeight.w700,
+                                      color: _Web.indigo700,
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            // A customer picked by mistake: back to a cash sale with no customer.
+                            if (widget.customerId != null)
+                              Tooltip(
+                                message: 'إزالة الزبون وجعل الفاتورة نقدية',
+                                child: Material(
+                                  color: _Web.rose50,
+                                  shape: RoundedRectangleBorder(
+                                    side: const BorderSide(color: _Web.rose200),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: InkWell(
+                                    key: const Key('pos-customer-clear'),
+                                    onTap: () => widget.onCustomer(null),
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 1,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.close,
+                                            size: 12,
+                                            color: _Web.rose700,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            'إزالة الزبون',
+                                            style: _Web.text(
+                                              10,
+                                              weight: FontWeight.w900,
+                                              color: _Web.rose700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                      // A customer picked by mistake: back to a cash sale with no customer.
-                      if (widget.customerId != null) ...[
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: 'إزالة الزبون',
-                          child: InkWell(
-                            key: const Key('pos-customer-clear'),
-                            onTap: () => widget.onCustomer(null),
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFEF2F2),
-                                border: Border.all(
-                                  color: const Color(0xFFFECACA),
-                                ),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(
-                                Icons.close,
-                                size: 18,
-                                color: Color(0xFFDC2626),
-                              ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: CustomerPicker(
+                              customers: widget.customers,
+                              value: widget.customerId,
+                              placeholder: 'إضافة زبون للفاتورة',
+                              onRefresh: widget.onRefreshCustomers,
+                              onChanged: widget.onCustomer,
+                              webDialog: true,
+                              appearance: (name, chosen) => chosen
+                                  ? _pickedCustomer(name)
+                                  : Container(
+                                      key: const Key('pos-customer-pick'),
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        border: Border.all(
+                                          color: _Web.indigo200,
+                                          width: .8,
+                                        ),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        '👤 إضافة زبون للفاتورة',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: _Web.text(
+                                          12,
+                                          weight: FontWeight.w900,
+                                          color: _Web.indigo700,
+                                        ),
+                                      ),
+                                    ),
                             ),
                           ),
-                        ),
-                      ],
-                      // The web hides the recipient name on a delivery sale: the delivery
-                      // window names the recipient instead.
-                      if (widget.onRecipientName != null &&
-                          widget.deliveryFee <= 0) ...[
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: SizedBox(
-                            height: 38,
-                            child: Tooltip(
-                              message: 'اسم المستلم على الفاتورة',
-                              child: TextField(
-                                key: const Key('pos-recipient-name'),
-                                controller: _recipient,
-                                style: _Web.text(12, color: _Web.slate900),
-                                decoration: _Web.field(
-                                  hint: widget.customerId == null
-                                      ? 'المستلم: زبون عام'
-                                      : 'المستلم: اسم الزبون المحدد',
-                                  hintSize: 12,
-                                  radius: 8,
+                          // The web hides the recipient name on a delivery sale: the delivery
+                          // window names the recipient instead.
+                          if (widget.onRecipientName != null &&
+                              widget.deliveryFee <= 0) ...[
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: SizedBox(
+                                height: 40,
+                                child: Tooltip(
+                                  message: 'اسم المستلم على الفاتورة',
+                                  child: TextField(
+                                    key: const Key('pos-recipient-name'),
+                                    controller: _recipient,
+                                    maxLength: 191,
+                                    style: _Web.text(
+                                      12,
+                                      weight: FontWeight.w700,
+                                      color: _Web.slate900,
+                                    ),
+                                    decoration:
+                                        _Web.field(
+                                          hint: widget.customerId == null
+                                              ? 'المستلم: زبون عام'
+                                              : 'المستلم: اسم الزبون المحدد',
+                                          hintSize: 12,
+                                          radius: 8,
+                                          border: _Web.slate200,
+                                        ).copyWith(
+                                          counterText: '',
+                                          focusedBorder: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                            borderSide: const BorderSide(
+                                              color: _Web.indigo500,
+                                              width: 1.2,
+                                            ),
+                                          ),
+                                        ),
+                                    onChanged: widget.onRecipientName,
+                                  ),
                                 ),
-                                onChanged: widget.onRecipientName,
                               ),
                             ),
+                          ],
+                        ],
+                      ),
+                      // As on the web, the delivery window's note shows with the customer.
+                      if (widget.deliveryNote.trim().isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Tooltip(
+                          message: widget.deliveryNote.trim(),
+                          child: Text(
+                            'ملاحظة التوصيل: ${widget.deliveryNote.trim()}',
+                            key: const Key('pos-customer-delivery-note'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _Web.text(10, color: _Web.slate700),
                           ),
                         ),
                       ],
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -894,13 +1161,23 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                               'طريقة الدفع',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: _Web.text(10, weight: FontWeight.w900),
+                              style: _Web.text(
+                                10,
+                                weight: FontWeight.w900,
+                                color: _Web.slate800,
+                              ),
                             ),
                             Text(
-                              'اختر طريقة الدفع',
+                              widget.returnMode
+                                  ? 'طريقة صرف المرتجع'
+                                  : 'اختر طريقة الدفع',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: _Web.text(8, color: _Web.slate400),
+                              style: _Web.text(
+                                9,
+                                weight: FontWeight.w700,
+                                color: _Web.slate500,
+                              ),
                             ),
                           ],
                         ),
@@ -911,47 +1188,42 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: _Web.emerald50,
+                          color: widget.returnMode
+                              ? _Web.rose50
+                              : _Web.emerald50,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          'بيع',
+                          widget.returnMode ? 'مرتجع' : 'بيع',
                           style: _Web.text(
-                            8,
+                            9,
                             weight: FontWeight.w900,
-                            color: _Web.emerald700,
+                            color: widget.returnMode
+                                ? _Web.rose700
+                                : _Web.emerald700,
                           ),
                         ),
                       ),
                     ],
                   ),
                   const Spacer(),
+                  // As the web's desktop: four buttons in a row with no icons, the picked one
+                  // filled indigo, locked while a saved invoice is only viewed.
                   Row(
                     children: [
                       for (final method in const [
-                        ('cash', '💵', 'نقدي'),
-                        ('card', '💳', 'بطاقة'),
-                        ('bank_transfer', '🏦', 'تحويل'),
-                        ('cheque', '🧾', 'شيك'),
+                        ('cash', 'نقدي'),
+                        ('card', 'بطاقة'),
+                        ('bank_transfer', 'تحويل'),
+                        ('cheque', 'شيك'),
                       ])
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsetsDirectional.only(end: 4),
-                            child: _webButton(
-                              method.$3,
-                              onTap: () => widget.onPayment(method.$1),
-                              icon: method.$2,
-                              height: 38,
-                              fontSize: 11.2,
-                              background: widget.paymentMethod == method.$1
-                                  ? _blue
-                                  : Colors.white,
-                              foreground: widget.paymentMethod == method.$1
-                                  ? Colors.white
-                                  : _Web.slate700,
-                              border: widget.paymentMethod == method.$1
-                                  ? _blue
-                                  : _line,
+                            child: _methodButton(
+                              method.$1,
+                              method.$2,
+                              selected: widget.paymentMethod == method.$1,
                             ),
                           ),
                         ),
@@ -968,113 +1240,263 @@ extension _ReferenceDesktop on _PosWorkspaceState {
               children: [
                 _webAmount(
                   'الإجمالي',
-                  child: _webValue(_money(widget.subtotal), _slate),
+                  child: KeyedSubtree(
+                    key: const Key('pos-subtotal-value'),
+                    child: _webValue(_moneyGrouped(widget.subtotal), _slate),
+                  ),
                 ),
+                // As on the web: «مبلغ», or «%» while a percentage is in force (pressing it goes
+                // back to an amount); typed, kept within the items, locked while only viewing.
                 _webAmount(
                   'الخصم',
-                  trailing: Text(
-                    'مبلغ',
-                    style: _Web.text(9, weight: FontWeight.w900, color: _blue),
+                  trailing: InkWell(
+                    key: const Key('pos-discount-type'),
+                    onTap:
+                        widget.viewingInvoiceNumber == null &&
+                            widget.discountPercent != null
+                        ? widget.onDiscountFixed
+                        : null,
+                    child: Text(
+                      widget.discountPercent != null ? '%' : 'مبلغ',
+                      style: _Web.text(
+                        10,
+                        weight: FontWeight.w900,
+                        color: _Web.indigo600,
+                      ),
+                    ),
                   ),
                   child: SizedBox(
-                    height: 36,
+                    height: 38,
                     child: TextField(
-                      controller: _discount,
+                      key: const Key('pos-discount-input'),
+                      controller: _deskDiscount,
+                      focusNode: _deskDiscountFocus,
+                      enabled: widget.viewingInvoiceNumber == null,
                       textAlign: TextAlign.center,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
                       style: _Web.text(
-                        14,
+                        16,
                         weight: FontWeight.w900,
-                        color: _Web.blue700,
+                        color: _Web.indigo700,
+                        mono: true,
                       ),
-                      decoration: _Web.field(
-                        hint: '0',
-                        radius: 8,
-                        border: _discountError == null ? _line : _Web.rose500,
-                      ),
-                      onChanged: (value) {
-                        final amount = value.trim().isEmpty
-                            ? 0.0
-                            : SaleData.number(value);
-                        final valid =
-                            amount != null &&
-                            amount >= 0 &&
-                            amount <= widget.subtotal;
-                        _refreshDesktop(
-                          () => _discountError = valid
-                              ? null
-                              : 'أدخل خصماً صالحاً',
-                        );
-                        widget.onDiscountValidity?.call(valid);
-                        if (valid) widget.onDiscount(amount);
-                      },
+                      decoration:
+                          _Web.field(
+                            hint: '0.00',
+                            hintSize: 16,
+                            radius: 8,
+                            border: _discountError == null
+                                ? _Web.slate200
+                                : _Web.rose500,
+                          ).copyWith(
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(
+                                color: _Web.indigo500,
+                                width: 1.2,
+                              ),
+                            ),
+                          ),
+                      onChanged: _typedDeskDiscount,
                     ),
                   ),
                 ),
                 _webAmount(
                   'التوصيل',
-                  child: InkWell(
-                    onTap: widget.actions['التوصيل'],
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        border: Border.all(color: _line, width: .8),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        widget.deliveryFee == 0
-                            ? '0'
-                            : _money(widget.deliveryFee),
-                        style: _Web.text(
-                          14,
-                          weight: FontWeight.w900,
-                          color: _Web.blue700,
+                  child: widget.onDeliveryFee == null
+                      ? InkWell(
+                          onTap: widget.actions['التوصيل'],
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              border: Border.all(color: _line, width: .8),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              widget.deliveryFee == 0
+                                  ? '0'
+                                  : _money(widget.deliveryFee),
+                              style: _Web.text(
+                                14,
+                                weight: FontWeight.w900,
+                                color: _Web.blue700,
+                              ),
+                            ),
+                          ),
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(
+                              height: widget.deliveryFee > 0 ? 30 : 36,
+                              child: TextField(
+                                key: const Key('pos-delivery-input'),
+                                controller: _delivery,
+                                textAlign: TextAlign.center,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                style: _Web.text(
+                                  16,
+                                  weight: FontWeight.w900,
+                                  color: _Web.indigo700,
+                                  mono: true,
+                                ),
+                                decoration: _Web.field(
+                                  hint: '0.00',
+                                  hintSize: 16,
+                                  radius: 8,
+                                  border: _Web.slate200,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                ),
+                                onChanged: (value) {
+                                  final amount = value.trim().isEmpty
+                                      ? 0.0
+                                      : SaleData.number(value);
+                                  if (amount != null && amount >= 0) {
+                                    widget.onDeliveryFee!(amount);
+                                  }
+                                },
+                              ),
+                            ),
+                            // As on the web: once there is a fee, «بيانات التوصيل» opens the
+                            // recipient and delivery company window.
+                            if (widget.deliveryFee > 0) ...[
+                              const SizedBox(height: 3),
+                              Material(
+                                color: _Web.indigo50,
+                                shape: RoundedRectangleBorder(
+                                  side: const BorderSide(color: _Web.indigo200),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: InkWell(
+                                  key: const Key('pos-delivery-details'),
+                                  onTap: widget.actions['بيانات التوصيل'],
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: SizedBox(
+                                    height: 19,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        '🚚 بيانات التوصيل',
+                                        style: _Web.text(
+                                          10,
+                                          weight: FontWeight.w900,
+                                          color: _Web.indigo700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                      ),
-                    ),
-                  ),
                 ),
                 _webAmount(
-                  'الصافي للدفع',
+                  widget.total < 0 ? 'المسترد' : 'الصافي للدفع',
                   labelColor: _Web.amber700,
                   background: _Web.amber50,
                   border: _Web.amber200,
-                  child: _webValue(
-                    _money(widget.total),
-                    _Web.amber700,
-                    height: 52,
-                  ),
+                  // As on the web, the net is typed here and the discount follows.
+                  child: widget.onFinalTotal == null
+                      ? _webValue(
+                          _money(widget.total),
+                          _Web.amber700,
+                          height: 52,
+                        )
+                      : Container(
+                          height: 52,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: TextField(
+                            key: const Key('pos-net-input'),
+                            controller: _net,
+                            focusNode: _netFocus,
+                            enabled: widget.cart.isNotEmpty,
+                            textAlign: TextAlign.center,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            style: _Web.text(
+                              16,
+                              weight: FontWeight.w900,
+                              color: _Web.amber700,
+                              mono: true,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: '0.00',
+                              hintStyle: _Web.text(
+                                16,
+                                weight: FontWeight.w900,
+                                color: _Web.slate400,
+                                mono: true,
+                              ),
+                              isCollapsed: true,
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              disabledBorder: InputBorder.none,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                            ),
+                            onChanged: _typedNet,
+                          ),
+                        ),
                 ),
+                // As on the web: indigo, «المصروف» for a return, the hint «0.00», and locked
+                // while a saved invoice is only viewed.
                 _webAmount(
-                  'المدفوع',
-                  labelColor: _Web.blue800,
-                  background: _Web.blue50,
-                  border: _Web.blue200,
+                  widget.returnMode ? 'المصروف' : 'المدفوع',
+                  labelColor: _Web.indigo700,
+                  background: _Web.indigo50,
+                  border: _Web.indigo200,
                   child: SizedBox(
-                    height: 36,
+                    height: 38,
                     child: TextField(
                       key: const Key('pos-paid-input'),
                       controller: _paid,
+                      enabled: widget.viewingInvoiceNumber == null,
                       textAlign: TextAlign.center,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
                       style: _Web.text(
-                        14,
+                        16,
                         weight: FontWeight.w900,
-                        color: _Web.blue800,
+                        color: _Web.indigo800,
+                        mono: true,
                       ),
-                      decoration: _Web.field(
-                        hint: '0',
-                        radius: 8,
-                        border: _Web.blue200,
-                        borderWidth: 1.6,
-                      ),
+                      decoration:
+                          _Web.field(
+                            hint: '0.00',
+                            hintSize: 16,
+                            radius: 8,
+                            border: _Web.indigo200,
+                            borderWidth: 2,
+                          ).copyWith(
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(
+                                color: _Web.indigo500,
+                                width: 2,
+                              ),
+                            ),
+                          ),
                       onChanged: (_) {
                         _refreshDesktop(() {});
                         _notifyTender();
@@ -1082,14 +1504,18 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                     ),
                   ),
                 ),
+                // The tile stays green as on the web; only the words turn red while money is due.
                 _webAmount(
                   owing ? 'المتبقي' : 'الباقي',
-                  labelColor: owing ? _Web.rose600 : _Web.emerald700,
-                  background: owing ? _Web.rose50 : _Web.emerald50,
-                  border: owing ? _Web.rose200 : _Web.emerald200,
-                  child: _webValue(
-                    _money(change.abs()),
-                    owing ? _Web.rose600 : _Web.emerald700,
+                  labelColor: owing ? _Web.rose700 : _Web.emerald700,
+                  background: _Web.emerald50,
+                  border: _Web.emerald200,
+                  child: KeyedSubtree(
+                    key: const Key('pos-change-value'),
+                    child: _webValue(
+                      _moneyGrouped(owing ? remaining : change),
+                      owing ? _Web.rose700 : _Web.emerald700,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),

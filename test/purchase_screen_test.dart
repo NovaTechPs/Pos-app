@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:waslapos_app/screens/purchase_screen.dart';
 import 'package:waslapos_app/services/api_client.dart';
+import 'package:waslapos_app/services/pdf_theme.dart';
 
 /// «فاتورة مشتريات» on Windows: saved online, kept on the device offline, browsed and edited.
 void main() {
@@ -17,6 +19,7 @@ void main() {
   var serverUp = true;
   final requests = <http.Request>[];
   final printed = <String>[];
+  final shared = <(String, String?)>[];
 
   http.Response json(Object data, [int code = 200]) => http.Response.bytes(
     utf8.encode(jsonEncode(data)),
@@ -57,6 +60,7 @@ void main() {
     serverUp = true;
     requests.clear();
     printed.clear();
+    shared.clear();
     ApiClient.client = MockClient((request) async {
       if (!serverUp) throw http.ClientException('no route');
       requests.add(request);
@@ -153,6 +157,11 @@ void main() {
             user: user,
             printPdf: (Uint8List bytes, String paper) async =>
                 printed.add(paper),
+            sharePdf: (
+              Uint8List bytes,
+              String fileName, {
+              String? message,
+            }) async => shared.add((fileName, message)),
           ),
         ),
       ),
@@ -292,11 +301,32 @@ void main() {
     await scan(tester, '729001');
     serverUp = false;
     ApiClient.offline.value = true;
-    await tester.tap(find.byKey(const Key('purchase-save')));
+    // «حفظ وواتساب» without internet still sends the device's own PDF.
+    // The device PDF's fonts, read from the project as the app bundle would.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler('flutter/assets', (message) async {
+          final path = utf8.decode(message!.buffer.asUint8List());
+          if (!path.startsWith('assets/fonts/')) return null;
+          return ByteData.sublistView(File(path).readAsBytesSync());
+        });
+    await tester.runAsync(PdfTheme.load);
+    await tester.tap(find.byKey(const Key('purchase-whatsapp')));
     await tester.pumpAndSettle();
+    // The PDF is drawn on the device: let it finish outside the test clock.
+    for (var i = 0; i < 20 && shared.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+    }
     expect(
       find.textContaining('حُفظت فاتورة المشتريات على الجهاز دون إنترنت'),
       findsOne,
+    );
+    expect(shared.single.$1, 'WaslaPOS-OFF000001.pdf');
+    expect(
+      shared.single.$2,
+      startsWith('فاتورة مشتريات OFF000001\nالمورد: مورد الأواني'),
     );
     final queued = await ApiClient.offlineStore!.pendingOperations();
     expect(queued.single['endpoint'], 'pos/purchases');
@@ -364,6 +394,18 @@ void main() {
     await tester.tap(find.text('طباعة حرارية (حجم نقطة البيع)'));
     await tester.pumpAndSettle();
     expect(printed, ['a4', '80mm']);
+
+    // «واتساب» sends the web PDF with a short message; «حفظ PDF» saves it.
+    await tester.tap(find.byKey(const Key('purchase-whatsapp')));
+    await tester.pumpAndSettle();
+    expect(shared.single.$1, 'WaslaPOS-P5.pdf');
+    expect(
+      shared.single.$2,
+      'فاتورة مشتريات P5\nالمورد: مورد الأواني\nالإجمالي: 60.00\nشكراً لتعاملكم معنا',
+    );
+    await tester.tap(find.byKey(const Key('purchase-pdf')));
+    await tester.pumpAndSettle();
+    expect(shared.last, ('WaslaPOS-P5.pdf', null));
 
     await tester.tap(find.byKey(const Key('purchase-delete')));
     await tester.pumpAndSettle();

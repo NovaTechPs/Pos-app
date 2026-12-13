@@ -943,6 +943,9 @@ void main() {
       // and «حفظ» reads «تعديل».
       expect(find.byKey(const Key('pos-viewed-invoice')), findsNothing);
       expect(find.text('تعديل'), findsOneWidget);
+      // As on the web, a saved invoice's «حفظ وطباعة» just prints it.
+      expect(find.text('طباعة'), findsOneWidget);
+      expect(find.text('الفاتورة محفوظة'), findsOneWidget);
       workspace = tester.widget<PosWorkspace>(find.byType(PosWorkspace));
       expect(workspace.cart.single['quantity'], 2);
       expect(workspace.editingInvoiceId, isNull);
@@ -2910,7 +2913,7 @@ void main() {
   );
 
   testDesktopWidgets(
-    'the desktop POS removes a picked customer with the ✕ beside it',
+    'the desktop customer box is the web\'s: name and phone, «إزالة الزبون» beside the title',
     (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1;
@@ -2921,15 +2924,43 @@ void main() {
       await tester.pumpAndSettle();
       PosWorkspace workspace() =>
           tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      // The toolbar as on the web: with no saved invoice open, «حذف الفاتورة» says so and is off.
+      expect(find.text('اختر فاتورة محفوظة'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pos-tool-حذف الفاتورة')),
+          matching: find.byType(Opacity),
+        ),
+        findsOneWidget,
+      );
       final clear = find.byKey(const Key('pos-customer-clear'));
       expect(clear, findsNothing);
       workspace().onCustomer(5);
       await tester.pumpAndSettle();
       expect(workspace().customerId, 5);
+      final picked = find.byKey(const Key('pos-customer-pick'));
+      final customer = workspace().customers.firstWhere((c) => c['id'] == 5);
+      expect(
+        find.descendant(of: picked, matching: find.text('${customer['name']}')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: picked,
+          matching: find.text(
+            '${customer['phone'] ?? ''}'.trim().isEmpty
+                ? 'بدون رقم هاتف'
+                : '${customer['phone']}',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('إزالة الزبون'), findsOneWidget);
+      expect(find.text('كشف حساب الزبون'), findsOneWidget);
       await tester.tap(clear);
       await tester.pumpAndSettle();
       expect(workspace().customerId, isNull);
-      expect(find.text('إضافة زبون للفاتورة'), findsOneWidget);
+      expect(find.text('👤 إضافة زبون للفاتورة'), findsOneWidget);
       expect(clear, findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -3001,6 +3032,253 @@ void main() {
       expect(submitted?['delivery_customer_phone'], '0590000000');
       expect(submitted?['delivery_customer_address'], 'الخليل');
       expect(submitted?['delivery_party_id'], 5);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'the delivery fee is typed in its box and «بيانات التوصيل» saves the sale, like the web',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Map<String, dynamic>? submitted;
+      mockServer(
+        lineContract: true,
+        onSale: (body) async {
+          submitted = body;
+          return response({
+            'order': {'id': 9, 'invoice_number': 'SALE-9', 'total': 17},
+          }, 201);
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-delivery-details')), findsNothing);
+      // «المدفوع» as on the web: typed, with the hint «0.00».
+      final paid = tester.widget<TextField>(
+        find.byKey(const Key('pos-paid-input')),
+      );
+      expect(paid.decoration!.hintText, '0.00');
+      expect(paid.enabled, isTrue);
+      expect(find.text('المدفوع'), findsOneWidget);
+      // «طريقة الدفع» as on the web: no icons, the picked method filled indigo.
+      await tester.tap(find.byKey(const Key('pos-method-card')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<PosWorkspace>(find.byType(PosWorkspace)).paymentMethod,
+        'card',
+      );
+      expect(find.text('💳'), findsNothing);
+      await tester.tap(find.byKey(const Key('pos-method-cash')));
+      await tester.pumpAndSettle();
+
+      // «الخصم» as on the web: typed (after a short pause), kept within the items, and a
+      // percentage from «خصم نسبة» shows as «%» until pressed back to an amount.
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      String discountBox() => tester
+          .widget<TextField>(find.byKey(const Key('pos-discount-input')))
+          .controller!
+          .text;
+      await tester.enterText(find.byKey(const Key('pos-discount-input')), '3');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(workspace().discount, 3);
+      await tester.enterText(
+        find.byKey(const Key('pos-discount-input')),
+        '500',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(workspace().discount, 10);
+      expect(discountBox(), '10.00');
+      workspace().actions['خصم نسبة']!();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, '20');
+      await tester.tap(find.text('تأكيد'));
+      await tester.pumpAndSettle();
+      expect(workspace().discount, 2);
+      expect(discountBox(), '20');
+      expect(find.text('%'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('pos-discount-type')));
+      await tester.pumpAndSettle();
+      expect(workspace().discountPercent, isNull);
+      expect(workspace().discount, 10);
+      expect(find.text('مبلغ'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('pos-discount-input')), '');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(workspace().discount, 0);
+
+      // «المتبقي» shows the whole amount until something is paid, as on the web.
+      String changeBox() => tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('pos-change-value')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data!;
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('pos-payment-footer')),
+          matching: find.text('المتبقي'),
+        ),
+        findsOneWidget,
+      );
+      expect(changeBox(), '10.00');
+      await tester.enterText(find.byKey(const Key('pos-paid-input')), '4');
+      await tester.pumpAndSettle();
+      expect(changeBox(), '6.00');
+      await tester.enterText(find.byKey(const Key('pos-paid-input')), '25');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('pos-payment-footer')),
+          matching: find.text('الباقي'),
+        ),
+        findsOneWidget,
+      );
+      expect(changeBox(), '15.00');
+      // Thousands separated, as the web's number_format.
+      await tester.enterText(find.byKey(const Key('pos-paid-input')), '2000');
+      await tester.pumpAndSettle();
+      expect(changeBox(), '1,990.00');
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const Key('pos-subtotal-value')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        '10.00',
+      );
+      await tester.enterText(find.byKey(const Key('pos-paid-input')), '');
+      await tester.pumpAndSettle();
+
+      // Typed straight into «التوصيل»: no window, the net follows.
+      await tester.enterText(find.byKey(const Key('pos-delivery-input')), '7');
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(
+        tester.widget<PosWorkspace>(find.byType(PosWorkspace)).deliveryFee,
+        7,
+      );
+
+      // «الصافي للدفع» is typed too: below the delivery fee it stays at the fee, and the
+      // difference becomes the discount.
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('pos-net-input')))
+            .controller!
+            .text,
+        '17.00',
+      );
+      await tester.enterText(find.byKey(const Key('pos-net-input')), '3');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(tester.widget<PosWorkspace>(find.byType(PosWorkspace)).total, 7);
+      await tester.enterText(find.byKey(const Key('pos-net-input')), '15');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<PosWorkspace>(find.byType(PosWorkspace)).discount,
+        2,
+      );
+
+      await tester.tap(find.byKey(const Key('pos-delivery-details')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-delivery-dialog')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-name')),
+        'مستلم',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-phone')),
+        '0590000000',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-address')),
+        'الخليل',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-company')),
+        'عميل',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pos-delivery-company-5')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pos-delivery-save')));
+      await tester.pumpAndSettle();
+
+      expect(submitted?['delivery_fee'], 7);
+      expect(submitted?['total_amount'], 15);
+      expect(submitted?['delivery_party_id'], 5);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    'the delivery note shows in the customer box, as on the web',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      mockServer(
+        lineContract: true,
+        // Refused, so the invoice and its delivery details stay on screen.
+        onSale: (_) async => response({'message': 'مرفوض'}, 422),
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('pos-delivery-input')), '7');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-customer-delivery-note')), findsNothing);
+      await tester.tap(find.byKey(const Key('pos-delivery-details')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-name')),
+        'مستلم',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-phone')),
+        '0590000000',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-address')),
+        'الخليل',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-notes')),
+        'الطابق الثاني',
+      );
+      await tester.enterText(
+        find.byKey(const Key('pos-delivery-company')),
+        'عميل',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pos-delivery-company-5')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pos-delivery-save')));
+      await tester.pumpAndSettle();
+      expect(find.text('ملاحظة التوصيل: الطابق الثاني'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

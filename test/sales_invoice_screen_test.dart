@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:waslapos_app/services/invoice_pin.dart';
 import 'package:waslapos_app/screens/sales_invoice_screen.dart';
 import 'package:waslapos_app/services/api_client.dart';
+import 'package:waslapos_app/services/pdf_theme.dart';
 
 /// «فاتورة مبيعات» on Windows: the web sales invoice, saved online, kept on the device
 /// offline, browsed, edited, settled, printed and deleted.
@@ -24,6 +26,7 @@ void main() {
   var canViewCost = true;
   final requests = <http.Request>[];
   final printed = <String>[];
+  final shared = <(String, String?)>[];
 
   http.Response json(Object data, [int code = 200]) => http.Response.bytes(
     utf8.encode(jsonEncode(data)),
@@ -83,10 +86,82 @@ void main() {
     canViewCost = true;
     requests.clear();
     printed.clear();
+    shared.clear();
     ApiClient.client = MockClient((request) async {
       if (!serverUp) throw http.ClientException('no route');
       requests.add(request);
       final path = request.url.path;
+      if (path.endsWith('/pos/sales-invoices/deleted')) {
+        return json({
+          'invoices': [
+            {
+              'id': 4,
+              'invoice_number': 'A3-4',
+              'customer_name': 'زبون التاجر',
+              'branch_name': 'الرئيسي',
+              'invoice_date': '2026-11-30',
+              'total': 30,
+              'deleted_at': '2026-12-01 10:00',
+            },
+          ],
+        });
+      }
+      if (path.endsWith('/pos/sales-invoices/deleted/4')) {
+        return json({
+          'invoice': {
+            'id': 4,
+            'invoice_number': 'A3-4',
+            'invoice_date': '2026-11-30',
+            'customer_id': 9,
+            'discount': 0,
+            'tax_percent': 16,
+            'notes': 'محذوفة',
+            'items': [
+              {
+                'product_id': 1,
+                'name': 'إبريق شاي',
+                'product_number': 'I100',
+                'quantity': 3,
+                'bonus': 0,
+                'price': 10,
+                'total': 30,
+                'cost': 6,
+                'stock': 4,
+              },
+            ],
+          },
+        });
+      }
+      if (path.endsWith('/pos/products/1/movement')) {
+        return json({
+          'product': 'إبريق شاي',
+          'rows': [
+            {
+              'date': '2026-12-01 09:30',
+              'kind': 'wholesale',
+              'label': 'بيع',
+              'party': 'زبون التاجر',
+              'quantity': 6,
+              'price': 10,
+              'reference': 'A3-5',
+              'invoice_id': 5,
+            },
+          ],
+        });
+      }
+      if (path.endsWith('/wholesale/price-history')) {
+        return json({
+          'history': [
+            {
+              'unit_price': 12.5,
+              'quantity': 2,
+              'created_at': '2026-11-20',
+              'invoice_number': 'A3-2',
+            },
+          ],
+          'sales': [],
+        });
+      }
       if (path.endsWith('/pos/sales-invoices/setup')) {
         return json({
           'show_tax': true,
@@ -196,6 +271,11 @@ void main() {
             user: user,
             printPdf: (Uint8List bytes, String paper) async =>
                 printed.add(paper),
+            sharePdf: (
+              Uint8List bytes,
+              String fileName, {
+              String? message,
+            }) async => shared.add((fileName, message)),
           ),
         ),
       ),
@@ -204,7 +284,7 @@ void main() {
   }
 
   Future<void> pickCustomer(WidgetTester tester) async {
-    await tester.tap(find.text('اختر الزبون'));
+    await tester.tap(find.text('ابحث باسم الزبون أو المورد أو الهاتف...'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('زبون التاجر').last);
     await tester.pumpAndSettle();
@@ -342,11 +422,34 @@ void main() {
     await scan(tester, '729001');
     serverUp = false;
     ApiClient.offline.value = true;
-    await tester.tap(find.byKey(const Key('sales-save')));
+    // «حفظ وواتساب» without internet still sends the device's own PDF.
+    // The device PDF's fonts, read from the project as the app bundle would.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler('flutter/assets', (message) async {
+          final path = utf8.decode(message!.buffer.asUint8List());
+          if (!path.startsWith('assets/fonts/')) return null;
+          return ByteData.sublistView(File(path).readAsBytesSync());
+        });
+    await tester.runAsync(PdfTheme.load);
+    await tester.tap(find.byKey(const Key('sales-tools')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sales-whatsapp')));
+    await tester.pumpAndSettle();
+    // The PDF is drawn on the device: let it finish outside the test clock.
+    for (var i = 0; i < 20 && shared.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+    }
     expect(
       find.textContaining('حُفظت فاتورة المبيعات على الجهاز دون إنترنت'),
       findsOne,
+    );
+    expect(shared.single.$1, 'WaslaPOS-OFF000001.pdf');
+    expect(
+      shared.single.$2,
+      startsWith('فاتورة مبيعات OFF000001\nالزبون: زبون التاجر'),
     );
     final queued = await ApiClient.offlineStore!.pendingOperations();
     expect(queued.single['endpoint'], 'pos/sales-invoices');
@@ -443,6 +546,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(printed, ['a4', '80mm']);
 
+      // «واتساب» sends the web PDF with a short message; «حفظ PDF» saves it.
+      await tester.tap(find.byKey(const Key('sales-tools')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sales-whatsapp')));
+      await tester.pumpAndSettle();
+      expect(shared.single.$1, 'WaslaPOS-A3-5.pdf');
+      expect(
+        shared.single.$2,
+        'فاتورة مبيعات A3-5\nالزبون: زبون التاجر\nالإجمالي: 60.00\nشكراً لتعاملكم معنا',
+      );
+      await tester.tap(find.byKey(const Key('sales-tools')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sales-pdf')));
+      await tester.pumpAndSettle();
+      expect(shared.last, ('WaslaPOS-A3-5.pdf', null));
+
       await tester.tap(find.byKey(const Key('sales-delete')));
       await tester.pumpAndSettle();
       expect(find.textContaining('هل تريد حذف سندات القبض أيضاً؟'), findsOne);
@@ -458,4 +577,102 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('as on the web, the entry row sits right under the last line', (
+    tester,
+  ) async {
+    await open(tester);
+    await scan(tester, 'I100');
+    final line = tester.getRect(
+      find.byKey(const ValueKey('sales-line-1-price')),
+    );
+    final entry = tester.getRect(find.byKey(const Key('sales-entry-row')));
+    expect(entry.top - line.bottom, lessThan(30));
+    expect(find.byIcon(Icons.delete_outline), findsWidgets);
+  });
+
+  testWidgets(
+    'F8 in a line price puts the customer\'s last price; F2 opens the prices',
+    (tester) async {
+      await open(tester);
+      await pickCustomer(tester);
+      await scan(tester, 'I100');
+      await tester.tap(find.byKey(const ValueKey('sales-line-1-price')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+      await tester.pumpAndSettle();
+      expect(field(tester, 'sales-line-1-price'), '12.5');
+
+      // F2 opens the entry product's prices; a picked price goes to the entry row.
+      await tester.enterText(find.byKey(const Key('sales-code')), 'I100');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+      await tester.pumpAndSettle();
+      expect(find.text('أسعار البيع — إبريق شاي'), findsOne);
+      await tester.tap(
+      find
+          .descendant(
+            of: find.byType(AlertDialog),
+            matching: find.textContaining('12.50'),
+          )
+          .first,
+    );
+      await tester.pumpAndSettle();
+      expect(field(tester, 'sales-entry-price'), '12.50');
+    },
+  );
+
+  testWidgets('a line shows its movement and is replaced by another product', (
+    tester,
+  ) async {
+    await open(tester);
+    await scan(tester, 'I100');
+    await tester.tap(find.byKey(const ValueKey('sales-line-1-movement')));
+    await tester.pumpAndSettle();
+    expect(find.text('حركة الصنف — إبريق شاي'), findsOne);
+    expect(find.text('A3-5'), findsOne);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('product-movement')),
+        matching: find.text('إغلاق'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('sales-line-1-replace')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('replace-product')), findsOne);
+    await tester.tap(find.byKey(const ValueKey('replace-product-1')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('تم استبدال الصنف'), findsOne);
+  });
+
+  testWidgets('«المحذوفات» restores a deleted invoice under its own number', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byKey(const Key('sales-deleted')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('deleted-sales-invoices')), findsOne);
+    await tester.tap(find.byKey(const ValueKey('deleted-restore-4')));
+    await tester.pumpAndSettle();
+    expect(find.text('استرجاع فاتورة محذوفة'), findsOne);
+    expect(find.text('A3-4'), findsWidgets);
+    await tester.tap(find.byKey(const Key('sales-save')));
+    await tester.pumpAndSettle();
+    expect(sent!['restore_order_id'], 4);
+    expect(sent!['items'], hasLength(1));
+  });
+
+  testWidgets('«أدوات» holds the PDF and WhatsApp copies, as on the web', (
+    tester,
+  ) async {
+    await open(tester);
+    expect(find.byKey(const Key('sales-whatsapp')), findsNothing);
+    await scan(tester, 'I100');
+    await tester.tap(find.byKey(const Key('sales-tools')));
+    await tester.pumpAndSettle();
+    expect(find.text('حفظ وتحميل PDF'), findsOne);
+    expect(find.text('حفظ وإرسال واتساب PDF'), findsOne);
+  });
 }

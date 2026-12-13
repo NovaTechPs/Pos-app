@@ -94,8 +94,9 @@ class _NoteEditDialogState extends State<_NoteEditDialog> {
         notes: _notes.text,
       );
       if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(message)));
       Navigator.pop(context, true);
     } catch (error) {
       if (mounted) setState(() => _error = 'تعذر حفظ الإشعار: $error');

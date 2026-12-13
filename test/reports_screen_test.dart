@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waslapos_app/models/invoice_reference.dart';
 import 'package:waslapos_app/models/report_filters.dart';
 import 'package:waslapos_app/screens/reports_screen.dart';
 import 'package:waslapos_app/screens/purchase_screen.dart';
@@ -171,9 +172,14 @@ class _FakeReports extends ReportCenterService {
       'columns': [
         {'key': 'day', 'label': 'اليوم'},
         {'key': 'net', 'label': 'الصافي'},
+        if (report != 'sales') {'key': 'reference', 'label': 'المستند'},
       ],
       'rows': [
-        ['2026-11-0$page', '150.00'],
+        [
+          '2026-11-0$page',
+          '150.00',
+          if (report != 'sales') 'RCP-20261212143005-AB12C',
+        ],
       ],
       'summary': [
         {'label': 'صافي المبيعات', 'value': '150.00'},
@@ -227,6 +233,18 @@ void main() {
     });
     expect(filters.query('product-sales').containsKey('cost_method'), isFalse);
     expect(filters.query('statement')['party_id'], '9');
+
+    // «بيانات التوصيل» only when ticked, and only for the invoice reports.
+    expect(
+      filters.query('pos-invoices').containsKey('delivery_details'),
+      isFalse,
+    );
+    filters.deliveryDetails = true;
+    for (final report in ['statement', 'pos-invoices', 'product-history']) {
+      expect(filters.query(report)['delivery_details'], '1');
+    }
+    expect(filters.query('sales').containsKey('delivery_details'), isFalse);
+    filters.deliveryDetails = false;
     expect(
       ReportFilters.forReport('expiring', DateTime(2026, 11, 27)).to,
       DateTime(2026, 12, 27),
@@ -243,6 +261,19 @@ void main() {
       DateTime(2025, 12, 31),
     ));
     expect(periods['آخر 30 يوم']!.$1, DateTime(2025, 12, 12));
+  });
+
+  test('long server voucher numbers show short in lists', () {
+    expect(InvoiceReference.compact('RCV-20261212143005-AB12'), 'RCV-AB12');
+    expect(InvoiceReference.compact('VCH-RET-1765540000-123'), 'VCH-RET-123');
+    expect(InvoiceReference.compact('EXP-1765540000-456'), 'EXP-456');
+    expect(
+      InvoiceReference.compact('REF-0f8e2a1c-1111-2222-3333-444455abcdef'),
+      'REF-ABCDEF',
+    );
+    for (final kept in ['OFF000012', 'INV-81', 'ADV-000042', 'تسليم مساءً']) {
+      expect(InvoiceReference.compact(kept), kept);
+    }
   });
 
   testWidgets(
@@ -339,6 +370,34 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('report-open-hint')), findsOneWidget);
+
+    // Ticking «بيانات التوصيل» reloads the statement with the delivery details.
+    expect(service.calls.last.$2.containsKey('delivery_details'), isFalse);
+    await tester.tap(
+      find.byKey(const Key('report-delivery-details-statement')),
+    );
+    await tester.pumpAndSettle();
+    expect(service.calls.last.$1, 'statement');
+    expect(service.calls.last.$2['delivery_details'], '1');
+    // A long server voucher number shows short; search finds it either way.
+    expect(find.text('RCP-AB12C'), findsOneWidget);
+    expect(find.text('RCP-20261212143005-AB12C'), findsNothing);
+    for (final query in ['rcp-ab12c', '20261212143005', 'zzz']) {
+      await tester.enterText(
+        find.byKey(const ValueKey('report-column-search-statement-2')),
+        query,
+      );
+      await tester.pump();
+      expect(
+        find.text('RCP-AB12C'),
+        query == 'zzz' ? findsNothing : findsOneWidget,
+      );
+    }
+    await tester.enterText(
+      find.byKey(const ValueKey('report-column-search-statement-2')),
+      '',
+    );
+    await tester.pump();
     await tester.tap(find.text('2026-11-01'));
     await tester.pumpAndSettle();
     expect(service.opened, [
@@ -371,7 +430,13 @@ void main() {
     await tester.tap(find.text('2026-11-01'));
     await tester.pumpAndSettle();
     expect(service.opened, hasLength(3));
+    // Reports without invoices have no delivery details to show.
+    expect(
+      find.byKey(const Key('report-delivery-details-sales')),
+      findsNothing,
+    );
   });
+
   testWidgets(
     'a row\'s sales or purchase invoice opens in its screen to edit',
     (tester) async {

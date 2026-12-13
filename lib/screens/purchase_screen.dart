@@ -12,7 +12,9 @@ import '../services/api_exception.dart';
 import '../services/checkout_service.dart';
 import '../services/customer_service.dart';
 import '../services/printer_routing_service.dart';
+import '../services/invoice_share.dart';
 import '../services/printer_service.dart';
+import '../services/receipt_builder.dart';
 import '../services/purchase_service.dart';
 import '../services/wholesale_service.dart';
 import '../widgets/customer_picker.dart';
@@ -26,11 +28,12 @@ class PurchaseScreen extends StatefulWidget {
   const PurchaseScreen({
     super.key,
     required this.user,
-    this.openPurchase,
     this.purchases,
     this.products,
     this.customers,
     this.printPdf,
+    this.sharePdf,
+    this.openPurchase,
   });
 
   final Map<String, dynamic> user;
@@ -43,6 +46,14 @@ class PurchaseScreen extends StatefulWidget {
 
   /// Prints a PDF; tests replace the printer.
   final Future<void> Function(Uint8List bytes, String paper)? printPdf;
+
+  /// Saves the PDF, or sends it with a message (WhatsApp); tests replace the share sheet.
+  final Future<void> Function(
+    Uint8List bytes,
+    String fileName, {
+    String? message,
+  })?
+  sharePdf;
 
   @override
   State<PurchaseScreen> createState() => _PurchaseScreenState();
@@ -681,11 +692,13 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
 
   Future<void> _save({
     bool print = false,
+    _Send? send,
     double paid = 0,
     String method = 'cash',
   }) async {
     if (_saving) return;
     if (_readOnly) {
+      if (send != null) return _sendSaved(send);
       if (print) return _printSaved();
       return _unlock();
     }
@@ -773,6 +786,17 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
             ? 'تم تعديل فاتورة المشتريات ${saved['reference_number'] ?? ''}.'
             : 'تم حفظ فاتورة المشتريات ${saved['reference_number'] ?? saved['invoice_number'] ?? ''}.',
       );
+      if (send != null) {
+        await _sendSaved(
+          send,
+          id: queued ? null : SaleData.id(saved['id']),
+          invoice: {
+            ...saved,
+            'supplier_name': saved['supplier_name'] ?? supplierName,
+            'items': saved['items'] ?? payload['items'],
+          },
+        );
+      }
       if (print) {
         final id = queued ? null : SaleData.id(saved['id']);
         if (id != null) {
@@ -820,6 +844,62 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
     }
   }
 
+  /// Saves the invoice's PDF or sends it on WhatsApp, as the server prints it on A4.
+  Future<void> _sendSaved(_Send send, {int? id, Map? invoice}) async {
+    final shown = invoice ?? _viewing;
+    if (shown == null) {
+      _message('احفظ الفاتورة أولاً.', error: true);
+      return;
+    }
+    // A new invoice still on the device has no server id yet.
+    final invoiceId = invoice != null ? id : (id ?? _savedId);
+    Uint8List? bytes;
+    if (invoiceId != null) {
+      try {
+        (bytes, _) = await _purchases.pdf(invoiceId);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    try {
+      // Without the server (offline): the device's own copy of the invoice.
+      if (bytes == null) {
+        final (order, items) = _receiptData(Map<String, dynamic>.from(shown));
+        bytes = await ReceiptBuilder.build(
+          order: order,
+          items: items,
+          cashierName: '${widget.user['name'] ?? ''}',
+        );
+      }
+    } catch (error) {
+      _message('تعذر تجهيز ملف PDF للفاتورة: $error', error: true);
+      return;
+    }
+    final total = (SaleData.number(shown['total']) ?? 0).toStringAsFixed(2);
+    final party = '${shown['supplier_name'] ?? ''}'.trim();
+    final number =
+        '${shown['reference_number'] ?? shown['invoice_number'] ?? ''}'.trim();
+    final message = send == _Send.whatsApp
+        ? [
+            'فاتورة مشتريات $number'.trim(),
+            if (party.isNotEmpty) 'المورد: $party',
+            'الإجمالي: $total',
+            'شكراً لتعاملكم معنا',
+          ].join('\n')
+        : null;
+    try {
+      final share = widget.sharePdf ?? InvoiceShare.share;
+      await share(bytes, InvoiceShare.fileName(number), message: message);
+    } catch (error) {
+      _message(
+        send == _Send.whatsApp
+            ? 'تعذر إرسال الفاتورة عبر واتساب: $error'
+            : 'تعذر حفظ ملف PDF: $error',
+        error: true,
+      );
+    }
+  }
+
   static Future<void> _printPdf(Uint8List bytes, String paper) =>
       PrinterRoutingService.instance.printPdf(
         role: paper == 'a4' ? PrintRole.report : PrintRole.receipt,
@@ -832,40 +912,51 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
         name: 'فاتورة مشتريات',
       );
 
-  Future<void> _printReceipt(Map<String, dynamic> purchase) async {
+  /// The invoice and its lines as the device's receipt prints them.
+  (Map<String, dynamic>, List<Map<String, dynamic>>) _receiptData(
+    Map<String, dynamic> purchase,
+  ) {
     final names = {for (final p in _products) SaleData.id(p['id']): p['name']};
+    return (
+      {
+        ...purchase,
+        'type': 'purchase',
+        'invoice_number':
+            purchase['reference_number'] ?? purchase['invoice_number'],
+        'customer_name': purchase['supplier_name'],
+        'collected_amount': purchase['paid_amount'],
+        'store_name':
+            widget.user['tenant']?['name'] ??
+            widget.user['tenant_name'] ??
+            'Wasla POS',
+      },
+      <Map<String, dynamic>>[
+        for (final item in purchase['items'] as List? ?? [])
+          {
+            'name': item['name'] ?? names[SaleData.id(item['product_id'])],
+            'quantity':
+                (SaleData.number(item['quantity']) ?? 0) +
+                (SaleData.number(item['bonus']) ?? 0),
+            'price':
+                // Bonus units come free: the printed price spreads the line total over all.
+                ((SaleData.number(item['quantity']) ?? 0) +
+                        (SaleData.number(item['bonus']) ?? 0)) >
+                    0
+                ? lineTotal(item) /
+                      ((SaleData.number(item['quantity']) ?? 0) +
+                          (SaleData.number(item['bonus']) ?? 0))
+                : 0,
+          },
+      ],
+    );
+  }
+
+  Future<void> _printReceipt(Map<String, dynamic> purchase) async {
+    final (order, items) = _receiptData(purchase);
     try {
       await PrinterService.printReceipt(
-        order: {
-          ...purchase,
-          'type': 'purchase',
-          'invoice_number':
-              purchase['reference_number'] ?? purchase['invoice_number'],
-          'customer_name': purchase['supplier_name'],
-          'collected_amount': purchase['paid_amount'],
-          'store_name':
-              widget.user['tenant']?['name'] ??
-              widget.user['tenant_name'] ??
-              'Wasla POS',
-        },
-        items: [
-          for (final item in purchase['items'] as List? ?? [])
-            {
-              'name': item['name'] ?? names[SaleData.id(item['product_id'])],
-              'quantity':
-                  (SaleData.number(item['quantity']) ?? 0) +
-                  (SaleData.number(item['bonus']) ?? 0),
-              'price':
-                  // Bonus units come free: the printed price spreads the line total over all.
-                  ((SaleData.number(item['quantity']) ?? 0) +
-                          (SaleData.number(item['bonus']) ?? 0)) >
-                      0
-                  ? lineTotal(item) /
-                        ((SaleData.number(item['quantity']) ?? 0) +
-                            (SaleData.number(item['bonus']) ?? 0))
-                  : 0,
-            },
-        ],
+        order: order,
+        items: items,
         cashierName: '${widget.user['name'] ?? ''}',
       );
     } catch (error) {
@@ -1153,6 +1244,24 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
                 icon: Icons.print_outlined,
                 shortcut: 'F6',
                 onPressed: _saving ? null : () => _save(print: true),
+              ),
+              _button(
+                _readOnly ? 'واتساب' : 'حفظ وواتساب',
+                key: const Key('purchase-whatsapp'),
+                icon: Icons.chat_outlined,
+                foreground: const Color(0xFF128C4B),
+                background: const Color(0xFFE7F7EE),
+                border: const Color(0xFFB4E3C8),
+                onPressed: _saving ? null : () => _save(send: _Send.whatsApp),
+              ),
+              _button(
+                _readOnly ? 'حفظ PDF' : 'حفظ و PDF',
+                key: const Key('purchase-pdf'),
+                icon: Icons.picture_as_pdf_outlined,
+                foreground: _Wp.danger,
+                background: _Wp.dangerSoft,
+                border: const Color(0xFFF5C2C2),
+                onPressed: _saving ? null : () => _save(send: _Send.pdf),
               ),
               FilledButton(
                 key: const Key('purchase-save'),
@@ -2415,3 +2524,6 @@ class _PurchaseLineState extends State<_PurchaseLine> {
     );
   }
 }
+
+/// What «واتساب» and «PDF» do with the saved invoice.
+enum _Send { whatsApp, pdf }

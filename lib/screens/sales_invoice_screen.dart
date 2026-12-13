@@ -15,14 +15,18 @@ import '../services/api_exception.dart';
 import '../services/checkout_service.dart';
 import '../services/customer_service.dart';
 import '../services/printer_routing_service.dart';
+import '../services/invoice_share.dart';
 import '../services/printer_service.dart';
+import '../services/receipt_builder.dart';
 import '../services/sales_invoice_service.dart';
 import '../services/wholesale_service.dart';
 import '../widgets/customer_picker.dart';
+import '../widgets/price_history_dialog.dart';
+import '../widgets/sales_invoice_dialogs.dart';
 
 /// «فاتورة مبيعات» on Windows, laid out as the web sales invoices page: a toolbar with the
 /// invoice's state and actions, a header with the number, date, customer and balance, the
-/// items table with its entry row at the bottom, and the totals bar with the final total.
+/// items table with its entry row under the last line, and the totals bar with the final total.
 /// It saves the same invoice as the web page: bonus units, prices that include the tax, a
 /// receipt voucher for what is paid. Saved invoices are browsed with «السابقة/التالية» or
 /// «استعلام», edited after «تعديل», settled from «سندات القبض» and deleted (online only).
@@ -35,6 +39,7 @@ class SalesInvoiceScreen extends StatefulWidget {
     this.products,
     this.customers,
     this.printPdf,
+    this.sharePdf,
     this.customerOrder,
     this.availableOnly = false,
     this.openInvoice,
@@ -57,6 +62,14 @@ class SalesInvoiceScreen extends StatefulWidget {
 
   /// Prints a PDF; tests replace the printer.
   final Future<void> Function(Uint8List bytes, String paper)? printPdf;
+
+  /// Saves the PDF, or sends it with a message (WhatsApp); tests replace the share sheet.
+  final Future<void> Function(
+    Uint8List bytes,
+    String fileName, {
+    String? message,
+  })?
+  sharePdf;
 
   @override
   State<SalesInvoiceScreen> createState() => _SalesInvoiceScreenState();
@@ -100,7 +113,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   final _notes = TextEditingController();
   final _notesFocus = FocusNode();
 
-  // The entry row at the bottom of the table, as on the web.
+  // The entry row under the table's last line, as on the web.
   final _code = TextEditingController();
   final _name = TextEditingController();
   final _quantity = TextEditingController(text: '1');
@@ -132,6 +145,10 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   /// The saved invoice on screen: read-only until «تعديل» sets [_editingId].
   Map<String, dynamic>? _viewing;
   int? _editingId;
+
+  /// A deleted invoice opened from «المحذوفات» to come back under its own number.
+  int? _restoringId;
+  String? _restoringNumber;
 
   /// The saved invoice last shown, kept while it is edited (number, receipts, paid).
   Map<String, dynamic>? _saved;
@@ -581,11 +598,168 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     _entryTotal.clear();
   }
 
+  // ───────────────────────── Line tools ─────────────────────────
+
+  /// «الأسعار F2» and a line's «$»: this customer's and every customer's prices for the
+  /// product; a picked price goes to the line (or the entry row).
+  Future<void> _prices({Map<String, dynamic>? line}) async {
+    final productId = SaleData.id(line?['product_id'] ?? _entryProduct?['id']);
+    if (productId == null) {
+      _message('اختر صنفاً في سطر الإدخال أولاً لعرض أسعاره.', error: true);
+      return;
+    }
+    final price = await showPriceHistory(
+      context,
+      productName: '${line?['name'] ?? _entryProduct?['name'] ?? ''}',
+      load: () =>
+          _productService.priceHistory(_branchId, _customerId, productId),
+      customerName: _customer == null ? null : '${_customer!['name']}',
+      hasCustomer: _customerId != null,
+      canApply: !_readOnly,
+    );
+    if (price == null || !mounted || _readOnly) return;
+    _applyPrice(line, price);
+  }
+
+  void _applyPrice(Map<String, dynamic>? line, double price) {
+    if (line == null) {
+      _price.text = _money(price);
+      _entryChanged();
+      return;
+    }
+    setState(() {
+      line['price'] = price;
+      line.remove('total_override');
+    });
+  }
+
+  /// F8 in a price: the last price this customer was sold the product at.
+  Future<void> _lastPrice({Map<String, dynamic>? line}) async {
+    if (!_editableOrWarn()) return;
+    if (_customerId == null) {
+      _message('اختر الزبون أولاً لاستخدام آخر سعر بيع له.', error: true);
+      return;
+    }
+    final productId = SaleData.id(line?['product_id'] ?? _entryProduct?['id']);
+    if (productId == null) {
+      _message('اختر صنفاً صالحاً أولاً.', error: true);
+      return;
+    }
+    try {
+      final history = await _productService.priceHistory(
+        _branchId,
+        _customerId,
+        productId,
+      );
+      if (!mounted) return;
+      final price = history.lastCustomerPrice;
+      if (price == null) {
+        _message(
+          'لا يوجد سعر بيع سابق لهذا الصنف عند هذا الزبون.',
+          error: true,
+        );
+        return;
+      }
+      _applyPrice(line, price);
+      _message('تم وضع آخر سعر بيع لهذا الزبون: ${_money(price)}');
+    } catch (error) {
+      _message('تعذر جلب آخر سعر بيع: $error', error: true);
+    }
+  }
+
+  /// «حركة الصنف»: the product's sales, returns and purchases in this branch.
+  Future<void> _movement(Map<String, dynamic> line) async {
+    final productId = SaleData.id(line['product_id']);
+    if (productId == null) return;
+    await showProductMovement(
+      context,
+      productName: '${line['name']}',
+      load: () => _invoices.movement(productId, _branchId),
+    );
+  }
+
+  /// «استبدال الصنف»: another product takes the line's place, keeping its quantity and bonus.
+  Future<void> _replace(Map<String, dynamic> line) async {
+    if (!_editableOrWarn()) return;
+    final product = await showReplaceProduct(
+      context,
+      productName: '${line['name']}',
+      products: _products,
+    );
+    if (product == null || !mounted) return;
+    setState(() {
+      line
+        ..['product_id'] = SaleData.id(product['id'])
+        ..['name'] = '${product['name'] ?? 'صنف'}'
+        ..['product_number'] = product['product_number'] ?? product['id']
+        ..['price'] = SaleData.number(product['price']) ?? 0.0
+        ..['cost'] = SaleData.number(product['cost_price'])
+        ..['discount'] = 0.0
+        ..['stock'] = SaleData.number(product['stock_quantity'])
+        ..remove('total_override');
+    });
+    _message('تم استبدال الصنف بـ ${product['name']}. راجع الفاتورة ثم احفظ.');
+  }
+
+  /// F8 outside a price: the customer search, as on the web.
+  void _openCustomer() {
+    if (!_editableOrWarn()) return;
+    unawaited(_customerPicker().open(context));
+  }
+
+  /// «المحذوفات»: a deleted invoice comes back as a new one, under its own number
+  /// («استرجاع») or a new number («نسخ»).
+  Future<void> _openDeleted() async {
+    if (_saving) return;
+    if (ApiClient.offline.value && !await ApiClient.reachServer(_branchId)) {
+      _message('اتصل بالخادم لعرض الفواتير المحذوفة.', error: true);
+      return;
+    }
+    if (!mounted) return;
+    final pick = await showDeletedSalesInvoices(
+      context,
+      load: _invoices.deleted,
+    );
+    if (pick == null || !mounted) return;
+    if (!_readOnly && _lines.isNotEmpty && !await _confirmDiscard()) return;
+    try {
+      final invoice = await _invoices.deletedInvoice(pick.id);
+      if (!mounted) return;
+      final number = '${invoice['invoice_number'] ?? ''}';
+      _clearInvoice();
+      setState(() {
+        _restoringId = pick.restore ? pick.id : null;
+        _restoringNumber = pick.restore ? number : null;
+        _customerId = SaleData.id(invoice['customer_id']);
+        _date = pick.restore
+            ? DateTime.tryParse('${invoice['invoice_date']}') ?? DateTime.now()
+            : DateTime.now();
+        final discount = SaleData.number(invoice['discount']) ?? 0;
+        _discount.text = discount > 0 ? _trim(discount) : '';
+        _taxPercent.text = _trim(SaleData.number(invoice['tax_percent']) ?? 0);
+        _notes.text = '${invoice['notes'] ?? ''}';
+        _lines.addAll([
+          for (final item in invoice['items'] as List? ?? [])
+            _savedLine(Map<String, dynamic>.from(item as Map)),
+        ]);
+      });
+      _message(
+        pick.restore
+            ? 'تم فتح الفاتورة المحذوفة $number للاسترجاع. غيّر التاريخ إن أردت ثم احفظها.'
+            : 'تم نسخ الفاتورة المحذوفة $number إلى فاتورة جديدة. راجعها ثم احفظها.',
+      );
+    } catch (error) {
+      _message('تعذر فتح الفاتورة المحذوفة: $error', error: true);
+    }
+  }
+
   // ───────────────────────── Invoices ─────────────────────────
 
   void _clearInvoice() {
     setState(() {
       _customerOrderId = null;
+      _restoringId = null;
+      _restoringNumber = null;
       _lines.clear();
       _viewing = null;
       _saved = null;
@@ -952,13 +1126,16 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
   /// screen as it is (the caller moves on).
   Future<Map<String, dynamic>?> _save({
     bool print = false,
+    _Send? send,
     double paid = 0,
     String method = 'cash',
     bool keepOpen = false,
   }) async {
     if (_saving) return null;
     if (_readOnly) {
-      if (print) {
+      if (send != null) {
+        await _sendSaved(send);
+      } else if (print) {
         await _printSaved();
       } else {
         await _unlock();
@@ -979,10 +1156,15 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       return null;
     }
     final editing = _editingId;
-    if (editing != null &&
+    if ((editing != null || _restoringId != null) &&
         ApiClient.offline.value &&
         !await ApiClient.reachServer(_branchId)) {
-      _message('اتصل بالخادم لحفظ تعديل فاتورة المبيعات.', error: true);
+      _message(
+        editing != null
+            ? 'اتصل بالخادم لحفظ تعديل فاتورة المبيعات.'
+            : 'اتصل بالخادم لاسترجاع الفاتورة المحذوفة برقمها.',
+        error: true,
+      );
       return null;
     }
     if (!mounted) return null;
@@ -993,6 +1175,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         'customer_id': _customerId,
         'order_id': ?editing,
         if (editing == null) 'customer_order_id': ?_customerOrderId,
+        if (editing == null) 'restore_order_id': ?_restoringId,
         'invoice_date': _day(_date),
         'items': [
           for (final line in _lines)
@@ -1054,6 +1237,17 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
             ? 'تم تعديل فاتورة المبيعات ${saved['invoice_number'] ?? ''} بنجاح وفتح فاتورة جديدة.'
             : 'تم حفظ فاتورة المبيعات ${saved['invoice_number'] ?? ''} بنجاح وفتح فاتورة جديدة.',
       );
+      if (send != null) {
+        await _sendSaved(
+          send,
+          id: queued ? null : SaleData.id(saved['id']),
+          invoice: {
+            ...saved,
+            'customer_name': saved['customer_name'] ?? customerName,
+            'items': saved['items'] ?? payload['items'],
+          },
+        );
+      }
       if (print) {
         final id = queued ? null : SaleData.id(saved['id']);
         if (id != null) {
@@ -1106,6 +1300,61 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     }
   }
 
+  /// Saves the invoice's PDF or sends it on WhatsApp, as the server prints it on A4.
+  Future<void> _sendSaved(_Send send, {int? id, Map? invoice}) async {
+    final shown = invoice ?? _saved;
+    if (shown == null) {
+      _message('احفظ الفاتورة أولاً.', error: true);
+      return;
+    }
+    // A new invoice still on the device has no server id yet.
+    final invoiceId = invoice != null ? id : (id ?? _savedId);
+    Uint8List? bytes;
+    if (invoiceId != null) {
+      try {
+        (bytes, _) = await _invoices.pdf(invoiceId);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    try {
+      // Without the server (offline): the device's own copy of the invoice.
+      if (bytes == null) {
+        final (order, items) = _receiptData(Map<String, dynamic>.from(shown));
+        bytes = await ReceiptBuilder.build(
+          order: order,
+          items: items,
+          cashierName: '${widget.user['name'] ?? ''}',
+        );
+      }
+    } catch (error) {
+      _message('تعذر تجهيز ملف PDF للفاتورة: $error', error: true);
+      return;
+    }
+    final total = (SaleData.number(shown['total']) ?? 0).toStringAsFixed(2);
+    final party = '${shown['customer_name'] ?? ''}'.trim();
+    final number = '${shown['invoice_number'] ?? ''}'.trim();
+    final message = send == _Send.whatsApp
+        ? [
+            'فاتورة مبيعات $number'.trim(),
+            if (party.isNotEmpty) 'الزبون: $party',
+            'الإجمالي: $total',
+            'شكراً لتعاملكم معنا',
+          ].join('\n')
+        : null;
+    try {
+      final share = widget.sharePdf ?? InvoiceShare.share;
+      await share(bytes, InvoiceShare.fileName(number), message: message);
+    } catch (error) {
+      _message(
+        send == _Send.whatsApp
+            ? 'تعذر إرسال الفاتورة عبر واتساب: $error'
+            : 'تعذر حفظ ملف PDF: $error',
+        error: true,
+      );
+    }
+  }
+
   static Future<void> _printPdf(Uint8List bytes, String paper) =>
       PrinterRoutingService.instance.printPdf(
         role: paper == 'a4' ? PrintRole.report : PrintRole.receipt,
@@ -1118,36 +1367,47 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         name: 'فاتورة مبيعات',
       );
 
-  Future<void> _printReceipt(Map<String, dynamic> invoice) async {
+  /// The invoice and its lines as the device's receipt prints them.
+  (Map<String, dynamic>, List<Map<String, dynamic>>) _receiptData(
+    Map<String, dynamic> invoice,
+  ) {
     final names = {for (final p in _products) SaleData.id(p['id']): p['name']};
+    return (
+      {
+        ...invoice,
+        'collected_amount': invoice['paid_amount'],
+        'store_name':
+            widget.user['tenant']?['name'] ??
+            widget.user['tenant_name'] ??
+            'Wasla POS',
+      },
+      <Map<String, dynamic>>[
+        for (final item in invoice['items'] as List? ?? [])
+          {
+            'name': item['name'] ?? names[SaleData.id(item['product_id'])],
+            'quantity':
+                (SaleData.number(item['quantity']) ?? 0) +
+                (SaleData.number(item['bonus']) ?? 0),
+            'price':
+                // Bonus units come free: the printed price spreads the line total over all.
+                ((SaleData.number(item['quantity']) ?? 0) +
+                        (SaleData.number(item['bonus']) ?? 0)) >
+                    0
+                ? (SaleData.number(item['total']) ?? lineTotal(item)) /
+                      ((SaleData.number(item['quantity']) ?? 0) +
+                          (SaleData.number(item['bonus']) ?? 0))
+                : 0,
+          },
+      ],
+    );
+  }
+
+  Future<void> _printReceipt(Map<String, dynamic> invoice) async {
+    final (order, items) = _receiptData(invoice);
     try {
       await PrinterService.printReceipt(
-        order: {
-          ...invoice,
-          'collected_amount': invoice['paid_amount'],
-          'store_name':
-              widget.user['tenant']?['name'] ??
-              widget.user['tenant_name'] ??
-              'Wasla POS',
-        },
-        items: [
-          for (final item in invoice['items'] as List? ?? [])
-            {
-              'name': item['name'] ?? names[SaleData.id(item['product_id'])],
-              'quantity':
-                  (SaleData.number(item['quantity']) ?? 0) +
-                  (SaleData.number(item['bonus']) ?? 0),
-              'price':
-                  // Bonus units come free: the printed price spreads the line total over all.
-                  ((SaleData.number(item['quantity']) ?? 0) +
-                          (SaleData.number(item['bonus']) ?? 0)) >
-                      0
-                  ? (SaleData.number(item['total']) ?? lineTotal(item)) /
-                        ((SaleData.number(item['quantity']) ?? 0) +
-                            (SaleData.number(item['bonus']) ?? 0))
-                  : 0,
-            },
-        ],
+        order: order,
+        items: items,
         cashierName: '${widget.user['name'] ?? ''}',
       );
     } catch (error) {
@@ -1184,6 +1444,8 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       const SingleActivator(LogicalKeyboardKey.f2, shift: true): _newInvoice,
       const SingleActivator(LogicalKeyboardKey.f4): _newInvoice,
       const SingleActivator(LogicalKeyboardKey.f7): _openSearch,
+      const SingleActivator(LogicalKeyboardKey.f2): () => _prices(),
+      const SingleActivator(LogicalKeyboardKey.f8): _openCustomer,
       const SingleActivator(LogicalKeyboardKey.f9): () =>
           _focus(_nameFocus, _name),
     },
@@ -1364,6 +1626,12 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                       const SizedBox(width: 8),
                       if (_viewing != null)
                         _badge('محفوظة', _Wp.muted, const Color(0xFFEEF2F6))
+                      else if (_restoringId != null)
+                        _badge(
+                          'استرجاع فاتورة محذوفة',
+                          _Wp.primary,
+                          _Wp.primarySoft,
+                        )
                       else if (_editingId != null)
                         _badge('تعديل فاتورة', _Wp.warning, _Wp.warningSoft)
                       else
@@ -1371,7 +1639,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                     ],
                   ),
                   Text(
-                    number.isNotEmpty ? number : 'يُرقَّم عند الحفظ',
+                    number.isNotEmpty
+                        ? number
+                        : _restoringNumber ?? 'يُرقَّم عند الحفظ',
                     key: const Key('sales-number'),
                     style: const TextStyle(
                       fontSize: 12,
@@ -1422,6 +1692,12 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                 icon: Icons.search,
                 shortcut: 'F7',
                 onPressed: _openSearch,
+              ),
+              _button(
+                'المحذوفات',
+                key: const Key('sales-deleted'),
+                icon: Icons.delete_outline,
+                onPressed: _saving ? null : _openDeleted,
               ),
               if (_viewing != null)
                 _button(
@@ -1525,6 +1801,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       'notes' => _notesFocus.requestFocus(),
       'print' => _printSaved(),
       'thermal' => _printSaved(thermal: true),
+      'pdf' => _save(send: _Send.pdf),
+      'whatsapp' => _save(send: _Send.whatsApp),
+      'deleted' => _openDeleted(),
       _ => null,
     },
     itemBuilder: (_) => [
@@ -1551,6 +1830,34 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
             dense: true,
             leading: Icon(Icons.receipt_long_outlined, size: 18),
             title: Text('طباعة حرارية (حجم نقطة البيع)'),
+          ),
+        ),
+      ],
+      // As on the web, the PDF and WhatsApp copies of the invoice live in «أدوات».
+      if (_savedId != null || _lines.isNotEmpty) ...[
+        PopupMenuItem(
+          key: const Key('sales-pdf'),
+          value: 'pdf',
+          child: ListTile(
+            dense: true,
+            leading: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            title: Text(_readOnly ? 'تحميل PDF' : 'حفظ وتحميل PDF'),
+          ),
+        ),
+        PopupMenuItem(
+          key: const Key('sales-whatsapp'),
+          value: 'whatsapp',
+          child: ListTile(
+            dense: true,
+            leading: const Icon(
+              Icons.chat_outlined,
+              size: 18,
+              color: Color(0xFF128C4B),
+            ),
+            title: Text(
+              _readOnly ? 'واتساب PDF' : 'حفظ وإرسال واتساب PDF',
+              style: const TextStyle(color: Color(0xFF128C4B)),
+            ),
           ),
         ),
       ],
@@ -1627,7 +1934,11 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _label('رقم الفاتورة'),
-                _readBox(number.isEmpty ? 'يُرقَّم عند الحفظ' : number),
+                _readBox(
+                  number.isNotEmpty
+                      ? number
+                      : _restoringNumber ?? 'يُرقَّم عند الحفظ',
+                ),
               ],
             ),
           ),
@@ -1679,50 +1990,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _label('الزبون / المورد'),
-                IgnorePointer(
-                  ignoring: _readOnly,
-                  child: CustomerPicker(
-                    key: const Key('sales-customer'),
-                    customers: _parties,
-                    value: _customerId,
-                    placeholder: 'اختر الزبون',
-                    onRefresh: _customerService.fetchWholesaleParties,
-                    onChanged: (value) => setState(() => _customerId = value),
-                    appearance: (name, chosen) => Container(
-                      height: 34,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: chosen ? _Wp.successSoft : Colors.white,
-                        border: Border.all(
-                          color: chosen
-                              ? const Color(0xFFA7DCC6)
-                              : _Wp.borderStrong,
-                        ),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const Icon(
-                            Icons.arrow_drop_down,
-                            size: 20,
-                            color: _Wp.muted,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+                IgnorePointer(ignoring: _readOnly, child: _customerPicker()),
               ],
             ),
           ),
@@ -1744,6 +2012,58 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       ),
     );
   }
+
+  /// The web «الزبون / المورد» search box; a tap or F8 opens the search window.
+  CustomerPicker _customerPicker() => CustomerPicker(
+    key: const Key('sales-customer'),
+    customers: _parties,
+    value: _customerId,
+    placeholder: 'ابحث باسم الزبون أو المورد أو الهاتف...',
+    onRefresh: _customerService.fetchWholesaleParties,
+    onChanged: (value) => setState(() => _customerId = value),
+    appearance: (name, chosen) => Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: chosen ? _Wp.successSoft : Colors.white,
+        border: Border.all(
+          color: chosen ? const Color(0xFFA7DCC6) : _Wp.borderStrong,
+        ),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            chosen ? Icons.person : Icons.person_search_outlined,
+            size: 18,
+            color: chosen ? _Wp.success : _Wp.muted,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: chosen ? FontWeight.w700 : FontWeight.w500,
+                color: chosen ? _Wp.text : _Wp.muted,
+              ),
+            ),
+          ),
+          if (chosen)
+            const Text(
+              'تغيير',
+              style: TextStyle(
+                fontSize: 11,
+                color: _Wp.primary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
 
   List<(String, double?)> get _columns => [
     ('#', 44),
@@ -1810,32 +2130,36 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
                   ),
                 ),
               ),
+              // As on the web, the entry row follows the last line and the matches open under it.
               Expanded(
-                child: _lines.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'اكتب اسم الصنف أو امسح باركوده في السطر بالأسفل لإضافته.',
-                          style: TextStyle(color: _Wp.muted),
-                        ),
-                      )
-                    : ListView.separated(
-                        itemCount: _lines.length,
-                        separatorBuilder: (_, _) =>
-                            const Divider(height: 1, color: Color(0xFF94A3B8)),
-                        itemBuilder: (context, index) => _SalesLine(
-                          key: ObjectKey(_lines[index]),
-                          index: index,
-                          line: _lines[index],
-                          enabled: !_readOnly,
-                          layout: _row,
-                          onChanged: () => setState(() {}),
-                          onRemove: () =>
-                              setState(() => _lines.removeAt(index)),
-                        ),
+                child: ListView(
+                  key: const Key('sales-lines'),
+                  children: [
+                    for (var index = 0; index < _lines.length; index++) ...[
+                      _SalesLine(
+                        key: ObjectKey(_lines[index]),
+                        index: index,
+                        line: _lines[index],
+                        enabled: !_readOnly,
+                        layout: _row,
+                        onChanged: () => setState(() {}),
+                        onRemove: () => setState(() => _lines.removeAt(index)),
+                        onPrices: () => _prices(line: _lines[index]),
+                        onLastPrice: () => _lastPrice(line: _lines[index]),
+                        onMovement: () => _movement(_lines[index]),
+                        onReplace: () => _replace(_lines[index]),
                       ),
+                      const Divider(height: 1, color: Color(0xFF94A3B8)),
+                    ],
+                    _entryRow(),
+                    if (_nameResults.isNotEmpty && !_readOnly)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: _resultsPanel(),
+                      ),
+                  ],
+                ),
               ),
-              if (_nameResults.isNotEmpty && !_readOnly) _resultsPanel(),
-              _entryRow(),
             ],
           ),
         ),
@@ -1944,6 +2268,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     required ValueChanged<String> onSubmitted,
     bool numeric = true,
     TextDirection? direction,
+    Widget? suffix,
   }) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 3),
     child: TextField(
@@ -1957,7 +2282,12 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
           ? const TextInputType.numberWithOptions(decimal: true)
           : null,
       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-      decoration: _input(hint: hint),
+      decoration: suffix == null
+          ? _input(hint: hint)
+          : _input(hint: hint).copyWith(
+              suffixIcon: suffix,
+              suffixIconConstraints: const BoxConstraints(minHeight: 26),
+            ),
       onTap: () => controller.selection = TextSelection(
         baseOffset: 0,
         extentOffset: controller.text.length,
@@ -1995,6 +2325,31 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         _entryField(
           _name,
           _nameFocus,
+          suffix: Padding(
+            padding: const EdgeInsetsDirectional.only(end: 4),
+            child: TextButton(
+              key: const Key('sales-entry-prices'),
+              onPressed: _entryProduct == null ? null : () => _prices(),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 26),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                foregroundColor: const Color(0xFF4338CA),
+                backgroundColor: const Color(0xFFEEF2FF),
+                disabledForegroundColor: const Color(0x664338CA),
+                disabledBackgroundColor: const Color(0x66EEF2FF),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  side: const BorderSide(color: Color(0xFFC7D2FE)),
+                ),
+              ),
+              child: const Text(
+                'الأسعار F2',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
           key: const Key('sales-search'),
           hint: _readOnly
               ? 'اضغط تعديل أولاً للبحث عن صنف'
@@ -2025,12 +2380,17 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
           key: const Key('sales-entry-bonus'),
           onSubmitted: (_) => _focus(_priceFocus, _price),
         ),
-        _entryField(
-          _price,
-          _priceFocus,
-          key: const Key('sales-entry-price'),
-          onChanged: (_) => _entryChanged(),
-          onSubmitted: (_) => _focus(_entryTotalFocus, _entryTotal),
+        CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.f8): () => _lastPrice(),
+          },
+          child: _entryField(
+            _price,
+            _priceFocus,
+            key: const Key('sales-entry-price'),
+            onChanged: (_) => _entryChanged(),
+            onSubmitted: (_) => _focus(_entryTotalFocus, _entryTotal),
+          ),
         ),
         Text(
           cost == null ? '—' : _money(cost),
@@ -2348,7 +2708,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
           key('F3', 'حفظ'),
           key('F6', 'حفظ وطباعة / طباعة المحفوظة'),
           key('Shift+F2', 'جديد'),
+          key('F2', 'الأسعار'),
           key('F7', 'استعلام'),
+          key('F8', 'سعر الزبون السابق / الزبون'),
           key('F9', 'الصنف'),
           key('Esc', 'إغلاق'),
         ],
@@ -2870,6 +3232,10 @@ class _SalesLine extends StatefulWidget {
     required this.layout,
     required this.onChanged,
     required this.onRemove,
+    required this.onPrices,
+    required this.onLastPrice,
+    required this.onMovement,
+    required this.onReplace,
   });
 
   final int index;
@@ -2877,6 +3243,9 @@ class _SalesLine extends StatefulWidget {
   final bool enabled;
   final Widget Function(List<Widget?> cells) layout;
   final VoidCallback onChanged, onRemove;
+
+  /// The web's «$», F8 in the price, «حركة الصنف» and «استبدال الصنف».
+  final VoidCallback onPrices, onLastPrice, onMovement, onReplace;
 
   @override
   State<_SalesLine> createState() => _SalesLineState();
@@ -2975,6 +3344,35 @@ class _SalesLineState extends State<_SalesLine> {
         ),
       );
 
+  /// A small link under the line's name, as the web's «حركة الصنف» and «استبدال الصنف».
+  Widget _link(
+    String text, {
+    required String key,
+    required Color color,
+    required VoidCallback onTap,
+    IconData? icon,
+  }) => Tooltip(
+    message: icon == null ? text : 'سجل الأسعار والتكلفة',
+    child: InkWell(
+      key: ValueKey('sales-line-${widget.line['product_id']}-$key'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        child: icon != null
+            ? Icon(icon, size: 17, color: color)
+            : Text(
+                text,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
+              ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final stock = SaleData.number(widget.line['stock']);
@@ -2995,11 +3393,40 @@ class _SalesLineState extends State<_SalesLine> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Text(
-            '${widget.line['name']}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${widget.line['name']}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              _link(
+                'سجل الأسعار',
+                key: 'prices',
+                icon: Icons.attach_money,
+                color: const Color(0xFF4338CA),
+                onTap: widget.onPrices,
+              ),
+              _link(
+                'حركة الصنف',
+                key: 'movement',
+                color: _Wp.primary,
+                onTap: widget.onMovement,
+              ),
+              if (widget.enabled)
+                _link(
+                  'استبدال الصنف',
+                  key: 'replace',
+                  color: _Wp.warning,
+                  onTap: widget.onReplace,
+                ),
+            ],
           ),
         ),
         Text(
@@ -3027,7 +3454,12 @@ class _SalesLineState extends State<_SalesLine> {
           ],
         ),
         _field('bonus'),
-        _field('price'),
+        CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.f8): widget.onLastPrice,
+          },
+          child: _field('price'),
+        ),
         Text(
           cost == null ? '—' : cost.toStringAsFixed(2),
           textAlign: TextAlign.center,
@@ -3037,9 +3469,12 @@ class _SalesLineState extends State<_SalesLine> {
         IconButton(
           tooltip: 'حذف السطر',
           onPressed: widget.enabled ? widget.onRemove : null,
-          icon: const Icon(Icons.close, color: Color(0xFFE11D48)),
+          icon: const Icon(Icons.delete_outline, color: Color(0xFFE11D48)),
         ),
       ]),
     );
   }
 }
+
+/// What «واتساب» and «PDF» do with the saved invoice.
+enum _Send { whatsApp, pdf }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/invoice_reference.dart';
 import '../models/report_filters.dart';
 import '../services/note_edit_service.dart';
 import '../services/purchase_service.dart';
@@ -657,6 +658,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ReportFilters.stockFilters,
                     (value) => _filters.stockFilter = value,
                   ),
+                if (ReportFilters.deliveryDetailReports.contains(report))
+                  FilterChip(
+                    key: Key('report-delivery-details-$report'),
+                    avatar: const Icon(Icons.local_shipping_outlined, size: 18),
+                    label: const Text('بيانات التوصيل'),
+                    selected: _filters.deliveryDetails,
+                    onSelected: (value) {
+                      setState(() => _filters.deliveryDetails = value);
+                      if (_result != null) _load();
+                    },
+                  ),
               ],
             ),
             const SizedBox(height: 12),
@@ -736,9 +748,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
   bool _matchesColumnSearch(List row) {
     for (final entry in _columnSearch.entries) {
       final cell = entry.key < row.length ? '${row[entry.key]}' : '';
-      if (!cell.toLowerCase().contains(entry.value)) return false;
+      // The short number shown and the full server number both match.
+      if (!cell.toLowerCase().contains(entry.value) &&
+          !InvoiceReference.compact(cell).toLowerCase().contains(entry.value)) {
+        return false;
+      }
     }
     return true;
+  }
+
+  /// A long server voucher number shows short; the full number stays in its tooltip.
+  static Widget _cell(String value) {
+    final short = InvoiceReference.compact(value);
+    return short == value
+        ? Text(value)
+        : Tooltip(message: value, child: Text(short));
   }
 
   Widget _resultSection() {
@@ -914,7 +938,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           : null,
                       cells: [
                         for (var i = 0; i < columns.length; i++)
-                          DataCell(Text(i < row.length ? '${row[i]}' : '—')),
+                          DataCell(_cell(i < row.length ? '${row[i]}' : '—')),
                       ],
                     ),
               ],

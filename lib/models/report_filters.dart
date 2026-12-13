@@ -41,6 +41,13 @@ class ReportFilters {
     'branches',
   };
   static const productViewReports = {'product-sales', 'product-profit'};
+
+  /// Reports whose rows are invoices and can show «بيانات التوصيل», as on the web.
+  static const deliveryDetailReports = {
+    'statement',
+    'pos-invoices',
+    'product-history',
+  };
   static const costMethodReports = {
     'profit',
     'product-profit',
@@ -120,6 +127,9 @@ class ReportFilters {
   String productView = 'summary';
   String voucherType = '';
   String paymentMethod = '';
+
+  /// Shows the recipient, phone, address, company and fee of delivery invoices.
+  bool deliveryDetails = false;
 
   static String date(DateTime value) =>
       '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
@@ -203,5 +213,7 @@ class ReportFilters {
     if (showsCostMethod(report, canSeeProfit: canSeeProfit))
       'cost_method': costMethod,
     if (report == 'inventory') 'stock_filter': stockFilter,
+    if (deliveryDetailReports.contains(report) && deliveryDetails)
+      'delivery_details': '1',
   };
 }

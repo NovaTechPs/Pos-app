@@ -2139,11 +2139,24 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     return result != null;
   }
 
-  Map<String, dynamic> _receiptOrder(Map<String, dynamic> record) => {
-    ...Map<String, dynamic>.from(record['order']),
-    if (record['payload']?['notes'] != null)
-      'notes': record['payload']['notes'],
-  };
+  Map<String, dynamic> _receiptOrder(Map<String, dynamic> record) {
+    final order = Map<String, dynamic>.from(record['order']);
+    return {
+      ...order,
+      // As on the web the invoice is headed by the branch's name, else the store's; an
+      // offline sale carries neither, so it takes them from the signed-in user.
+      'store_name':
+          order['store_name'] ??
+          order['branch']?['name'] ??
+          order['branch_name'] ??
+          widget.user['branch']?['name'] ??
+          widget.user['branch_name'] ??
+          widget.user['tenant']?['name'] ??
+          widget.user['tenant_name'],
+      if (record['payload']?['notes'] != null)
+        'notes': record['payload']['notes'],
+    };
+  }
 
   Future<void> _exportInvoice() async {
     if (_isCheckingOut || _isRepricing) return;
@@ -2159,7 +2172,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     }
     try {
       await PrinterService.shareReceipt(
-        order: Map<String, dynamic>.from(record!['order']),
+        order: _receiptOrder(record!),
         items: (record['items'] as List).map((raw) {
           final line = Map<String, dynamic>.from(raw);
           line['price'] =
@@ -2689,6 +2702,58 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     _restoreBarcodeFocus();
   }
 
+  /// The fee typed in the desktop «التوصيل» box, as on the web.
+  void _setDeliveryFee(double amount) {
+    if (_viewingInvoice != null ||
+        _isCheckingOut ||
+        _isRepricing ||
+        !_posService.supportsGiftLines) {
+      if (_viewingInvoice != null) {
+        _refuseWhileViewing();
+      } else if (!_posService.supportsGiftLines) {
+        _showMessage('حدّث خادم Laravel لتفعيل رسوم التوصيل.', isError: true);
+      }
+      setState(() {}); // The box goes back to the invoice's fee.
+      return;
+    }
+    setState(() => _deliveryFee = amount);
+  }
+
+  /// The net typed in the desktop «الصافي للدفع» box, as on the web: kept between the delivery
+  /// fee and the items with delivery, and the difference becomes the invoice's discount.
+  void _setFinalTotal(double target) {
+    if (_viewingInvoice != null || _isCheckingOut || _isRepricing) {
+      if (_viewingInvoice != null) _refuseWhileViewing();
+      setState(() {}); // The box goes back to the invoice's net.
+      return;
+    }
+    if (_subtotal <= 0) return setState(() {});
+    final net = target.clamp(_deliveryFee, _subtotal + _deliveryFee);
+    final rounded = (net * 100).roundToDouble() / 100;
+    setState(() {
+      _discountPercent = null;
+      _discount = (_subtotal + _deliveryFee - rounded).clamp(0, _subtotal);
+    });
+  }
+
+  /// «🚚 بيانات التوصيل»: like the web, the window's «حفظ» or «حفظ وطباعة» saves the invoice.
+  Future<void> _openDeliveryDetails() async {
+    if (_refuseWhileViewing()) return;
+    if (_isCheckingOut || _isRepricing || _deliveryFee <= 0) return;
+    final decision = await showDeliveryDetailsDialog(
+      context,
+      initial: _deliveryPrefill(),
+      parties: _customers,
+    );
+    if (!mounted) return;
+    if (decision == null) {
+      _restoreBarcodeFocus();
+      return;
+    }
+    setState(() => _deliveryDetails = decision.details);
+    await _checkout(printReceipt: decision.print);
+  }
+
   Future<void> _giftLine() async {
     if (_refuseWhileViewing()) return;
     await _showProducts(gift: true);
@@ -2843,8 +2908,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     }
     // As on the web, a sale to a customer asks «كم دفع الزبون؟»: what is not paid now goes on the
     // customer's account. Without it the server would record the invoice as fully paid.
+    // A delivery sale is billed to the delivery company, which collects the goods from the
+    // recipient: nothing is paid at the till, so it never asks.
     double? customerPaid;
-    if (!_returnMode && _selectedCustomerId != null) {
+    if (!_returnMode && _selectedCustomerId != null && _deliveryFee <= 0) {
       final payment = await showCustomerPaymentDialog(
         context,
         total: _grandTotal,
@@ -3412,6 +3479,25 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                 onEditProduct: _editLineProduct,
                                 onLineValue: _setLineValue,
                                 onRemove: _removeItem,
+                                onDeliveryFee: _setDeliveryFee,
+                                deliveryNote: _deliveryDetails?.notes ?? '',
+                                onFinalTotal: _setFinalTotal,
+                                discountPercent: _discountPercent,
+                                onDiscountPercent: (percent) {
+                                  if (_refuseWhileViewing()) {
+                                    return setState(() {});
+                                  }
+                                  setState(() => _discountPercent = percent);
+                                },
+                                onDiscountFixed: () => setState(() {
+                                  // As on the web, the number stays and counts as an amount.
+                                  final percent = _discountPercent;
+                                  if (percent == null) return;
+                                  _discountPercent = null;
+                                  _discount = percent < _subtotal
+                                      ? percent
+                                      : _subtotal;
+                                }),
                                 onDiscount: (discount) => setState(() {
                                   _discountPercent = null;
                                   _discount = discount;
@@ -3467,6 +3553,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                       _deleteSavedInvoice(_viewedInvoice),
                                   'التكلفة': _showCost,
                                   'التوصيل': _editDelivery,
+                                  'بيانات التوصيل': _openDeliveryDetails,
                                   'خصم نسبة': _editPercentDiscount,
                                   'تعديل الصافي': _editFinalTotal,
                                   'نسخ': _copyInvoice,

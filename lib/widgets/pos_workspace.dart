@@ -68,12 +68,18 @@ class PosWorkspace extends StatefulWidget {
     this.busy = false,
     this.repricing = false,
     this.onDiscountValidity,
+    this.discountPercent,
+    this.onDiscountPercent,
+    this.onDiscountFixed,
     this.onTenderValidity,
     this.onProducts,
     this.catalogFocus,
     this.onEditLine,
     this.onEditProduct,
     this.deliveryFee = 0,
+    this.onDeliveryFee,
+    this.deliveryNote = '',
+    this.onFinalTotal,
     this.editingInvoiceId,
     this.notice,
     this.onLineValue,
@@ -108,7 +114,25 @@ class PosWorkspace extends StatefulWidget {
   final int? selectedCategoryId, customerId;
   final Object? shiftId;
   final double subtotal, discount, tax, total;
+
+  /// A «خصم نسبة» in force: the desktop «الخصم» box then holds the percentage, as on the web.
+  final double? discountPercent;
+
+  /// Typed in the desktop «الخصم» box while [discountPercent] is set.
+  final ValueChanged<double>? onDiscountPercent;
+
+  /// The box's «%» link: back to a discount amount, as the web's does.
+  final VoidCallback? onDiscountFixed;
   final double deliveryFee;
+
+  /// Typed in the desktop «التوصيل» box, as on the web; without it the box opens a window.
+  final ValueChanged<double>? onDeliveryFee;
+
+  /// The delivery window's note, shown in the desktop customer box as on the web.
+  final String deliveryNote;
+
+  /// Typed in the desktop «الصافي للدفع» box, as on the web: the discount follows.
+  final ValueChanged<double>? onFinalTotal;
   final int? editingInvoiceId;
 
   /// The saved-invoice bar for phones. The desktop toolbar already has its buttons, so it
@@ -388,10 +412,95 @@ class _PosWorkspaceState extends State<PosWorkspace> {
       value == 0 ? '' : value.toStringAsFixed(2);
   String? _discountError;
 
+  /// The desktop «التوصيل» box: typed like the web's, empty with the hint «0» without a fee.
+  final _delivery = TextEditingController();
+
+  /// The desktop «الخصم» box: the amount, or the percentage while one is in force.
+  final _deskDiscount = TextEditingController();
+  final _deskDiscountFocus = FocusNode();
+  Timer? _deskDiscountDebounce;
+
+  double get _deskDiscountValue => widget.discountPercent ?? widget.discount;
+
+  String _deskDiscountText() {
+    final value = _deskDiscountValue;
+    if (value == 0) return '';
+    return widget.discountPercent != null
+        ? value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')
+        : value.toStringAsFixed(2);
+  }
+
+  void _syncDeskDiscount({bool force = false}) {
+    final shown = SaleData.number(_deskDiscount.text) ?? 0;
+    if (force || (shown - _deskDiscountValue).abs() >= .005) {
+      _deskDiscount.text = _deskDiscountText();
+    }
+  }
+
+  /// Like the web's 300ms debounce: the typed discount applies, kept between zero and the items
+  /// (or 100%), and the box then shows the discount it became.
+  void _typedDeskDiscount(String value) {
+    _deskDiscountDebounce?.cancel();
+    _deskDiscountDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      final typed = math.max(0.0, SaleData.number(value) ?? 0);
+      setState(() => _discountError = null);
+      widget.onDiscountValidity?.call(true);
+      if (widget.discountPercent != null && widget.onDiscountPercent != null) {
+        widget.onDiscountPercent!(math.min(100.0, typed));
+      } else {
+        widget.onDiscount(math.min(widget.subtotal, typed));
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncDeskDiscount();
+      });
+    });
+  }
+
+  /// The desktop «الصافي للدفع» box: the invoice's net, or what is being typed there.
+  final _net = TextEditingController();
+  final _netFocus = FocusNode();
+  Timer? _netDebounce;
+
+  /// Empty with the hint «0.00» for an empty invoice, as on the web.
+  String _netText() =>
+      widget.cart.isEmpty ? '' : widget.total.toStringAsFixed(2);
+
+  bool _netShows(double total) =>
+      ((SaleData.number(_net.text) ?? 0) - total).abs() < .005;
+
+  void _syncNet() {
+    if (!_netShows(widget.total) || widget.cart.isEmpty) _net.text = _netText();
+  }
+
+  /// Like the web's 300ms debounce: the typed net applies, then the box shows the net it became
+  /// (kept between the delivery fee and the items with delivery).
+  void _typedNet(String value) {
+    _netDebounce?.cancel();
+    final target = SaleData.number(value);
+    if (value.trim().isEmpty || target == null || target < 0) return;
+    _netDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      widget.onFinalTotal?.call(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_netShows(widget.total)) _syncNet();
+      });
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _discount.text = _discountText(widget.discount);
+    _delivery.text = _discountText(widget.deliveryFee);
+    _net.text = _netText();
+    _deskDiscount.text = _deskDiscountText();
+    _deskDiscountFocus.addListener(() {
+      if (!_deskDiscountFocus.hasFocus) _syncDeskDiscount();
+    });
+    _netFocus.addListener(() {
+      if (!_netFocus.hasFocus) _syncNet();
+    });
   }
 
   @override
@@ -416,6 +525,19 @@ class _PosWorkspaceState extends State<PosWorkspace> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _notifyTender();
     });
+    // The discount box follows the invoice unless the cashier is typing in it; switching between
+    // amount and percentage always shows the new value.
+    final modeChanged =
+        (oldWidget.discountPercent == null) != (widget.discountPercent == null);
+    if (modeChanged || !_deskDiscountFocus.hasFocus || widget.cart.isEmpty) {
+      _syncDeskDiscount(force: modeChanged);
+    }
+    // The net follows the invoice unless the cashier is typing it.
+    if (!_netFocus.hasFocus || widget.cart.isEmpty) _syncNet();
+    // A new, reopened or refused invoice shows its own fee; typing keeps what was typed.
+    if ((SaleData.number(_delivery.text) ?? 0) != widget.deliveryFee) {
+      _delivery.text = _discountText(widget.deliveryFee);
+    }
     if (oldWidget.discount != widget.discount &&
         SaleData.number(_discount.text) != widget.discount) {
       _discount.text = _discountText(widget.discount);
@@ -440,6 +562,13 @@ class _PosWorkspaceState extends State<PosWorkspace> {
     _catalogSearch.dispose();
     _paid.dispose();
     _discount.dispose();
+    _delivery.dispose();
+    _netDebounce?.cancel();
+    _net.dispose();
+    _deskDiscountDebounce?.cancel();
+    _deskDiscount.dispose();
+    _deskDiscountFocus.dispose();
+    _netFocus.dispose();
     _priceFilter.dispose();
     _invoiceSearch.dispose();
     _recipient.dispose();
@@ -447,6 +576,18 @@ class _PosWorkspaceState extends State<PosWorkspace> {
   }
 
   String _money(double value) => value.toStringAsFixed(2);
+
+  /// As the web's `number_format($value, 2)`: two decimals with thousands separators, 1,250.00.
+  String _moneyGrouped(double value) {
+    final fixed = value.abs().toStringAsFixed(2);
+    final whole = fixed.substring(0, fixed.length - 3);
+    final grouped = whole.replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ',',
+    );
+    return '${value < 0 ? '-' : ''}$grouped${fixed.substring(fixed.length - 3)}';
+  }
+
   String _quantity(Object? raw) {
     final value = SaleData.number(raw) ?? 0;
     return value == value.roundToDouble()

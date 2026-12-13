@@ -35,6 +35,9 @@ class CustomerPicker extends StatelessWidget {
   /// uses the web «إضافة زبون للفاتورة» button); the dropdown field is used when null.
   final Widget Function(String name, bool chosen)? appearance;
 
+  /// Opens the search window as a tap on the picker does (the sales invoice's F8).
+  Future<void> open(BuildContext context) => _open(context);
+
   Future<void> _open(BuildContext context) async {
     final refreshFuture = onRefresh?.call();
     var query = '';
