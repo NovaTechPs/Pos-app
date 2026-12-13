@@ -55,6 +55,10 @@ abstract final class _Web {
   static const violet600 = Color(0xFF7C3AED);
   static const violet700 = Color(0xFF6D28D9);
   static const fuchsia600 = Color(0xFFC026D3);
+  static const sky50 = Color(0xFFF0F9FF);
+  static const sky200 = Color(0xFFBAE6FD);
+  static const sky600 = Color(0xFF0284C7);
+  static const sky700 = Color(0xFF0369A1);
 
   /// The web POS sets Tahoma on its controls and the browser's monospace (Consolas) on numbers.
   static const font = 'Tahoma';
@@ -773,6 +777,26 @@ extension _ReferenceDesktop on _PosWorkspaceState {
                     background: _Web.violet50,
                     foreground: _Web.violet700,
                     border: _Web.violet200,
+                  ),
+                  // Not on the web: the invoice saved as a customer order («الطلبيات»).
+                  _webButton(
+                    'عرض سعر',
+                    onTap:
+                        hasLines && !viewing && widget.editingInvoiceId == null
+                        ? widget.actions['حفظ كعرض سعر']
+                        : null,
+                    iconWidget: const Icon(
+                      Icons.request_quote_outlined,
+                      size: 16,
+                      color: _Web.sky700,
+                    ),
+                    sub: 'حفظ كطلبية',
+                    subColor: _Web.sky600,
+                    height: 45,
+                    fontSize: 11.2,
+                    background: _Web.sky50,
+                    foreground: _Web.sky700,
+                    border: _Web.sky200,
                   ),
                   _webButton(
                     'واتساب',

@@ -106,6 +106,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   bool _isCheckingOut = false;
   late final CheckoutService _checkoutService;
   late final CheckoutService _heldService;
+
+  /// «حفظ كعرض سعر»: the invoice saved as a customer order («الطلبيات»), through the
+  /// same queue as «طلبية جديدة», so it neither moves stock nor the customer's balance.
+  late final CheckoutService _quoteService;
   Map<String, dynamic>? _heldRecord;
   Map<String, dynamic>? _checkoutRecord;
   bool _isRestoringCheckout = true;
@@ -361,6 +365,22 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       send: (body) => ApiClient.post(
         Uri.parse('${ApiConfig.baseUrl}/pos/held'),
         body: body,
+      ),
+    );
+    _quoteService = CheckoutService(
+      scope: [
+        ApiConfig.baseUrl,
+        widget.user['tenant_id'],
+        widget.user['id'],
+        _branchId,
+        'customer-order',
+      ].join('|'),
+      resultKey: 'order',
+      offlineEndpoint: 'pos/customer-orders',
+      requireOfflineShift: false,
+      send: (payload) => ApiClient.post(
+        Uri.parse('${ApiConfig.baseUrl}/pos/customer-orders'),
+        body: payload,
       ),
     );
     HardwareKeyboard.instance.addHandler(_handleShortcut);
@@ -1849,6 +1869,154 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         ),
       ) ??
       false;
+
+  /// «حفظ كعرض سعر»: saves the invoice's lines as an order for its customer instead of
+  /// a sale. The order waits in «الطلبيات» until it is prepared and sent as an invoice.
+  Future<void> _saveAsQuote() async {
+    if (_isCheckingOut || _isRepricing) return;
+    if (_viewingInvoice != null || _editingInvoiceId != null) {
+      _showMessage('عرض السعر يُحفظ من فاتورة جديدة، لا من فاتورة محفوظة.');
+      return;
+    }
+    if (_returnMode) {
+      _showMessage('ألغِ وضع المرتجع لحفظ عرض سعر.');
+      return;
+    }
+    if (_cart.isEmpty) {
+      _showMessage('أضف صنفاً واحداً على الأقل لحفظ عرض السعر.');
+      return;
+    }
+    final customerId = _selectedCustomerId;
+    final customer = _customers
+        .whereType<Map>()
+        .where((party) => SaleData.id(party['id']) == customerId)
+        .firstOrNull;
+    if (customerId == null || customer == null) {
+      _showMessage('اختر الزبون أولاً: عرض السعر يُحفظ طلبيةً باسمه.');
+      return;
+    }
+    final lines = [
+      for (final item in _cart)
+        if (SaleData.id(item['product_id']) != null)
+          (
+            item: item,
+            quantity: SaleData.number(item['quantity']) ?? 0,
+            // The line's own discount (and a gift) is kept in its unit price.
+            price: (SaleData.number(item['quantity']) ?? 0) <= 0
+                ? 0.0
+                : double.parse(
+                    (SaleData.lineTotal(item) /
+                            (SaleData.number(item['quantity']) ?? 1))
+                        .toStringAsFixed(2),
+                  ),
+          ),
+    ];
+    if (lines.isEmpty || lines.any((line) => line.quantity <= 0)) {
+      _showMessage('كمية كل صنف يجب أن تكون أكبر من صفر.', isError: true);
+      return;
+    }
+    final total = lines.fold<double>(
+      0,
+      (sum, line) => sum + line.price * line.quantity,
+    );
+    final dropped = [
+      if (_discount > 0) 'خصم الفاتورة',
+      if (_deliveryFee > 0) 'رسوم التوصيل',
+    ];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('pos-quote-dialog'),
+        title: const Text('حفظ كعرض سعر'),
+        content: Text(
+          'تُحفظ الأصناف طلبيةً للزبون ${customer['name']} بقيمة '
+          '${total.toStringAsFixed(2)}، ولا تتحرك البضاعة ولا رصيد الزبون حتى '
+          'تُجهَّز وتُرسل فاتورةً من «الطلبيات».'
+          '${dropped.isEmpty ? '' : '\n${dropped.join(' و')} لا يُحفظ في الطلبية.'}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            key: const Key('pos-quote-save'),
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حفظ كطلبية'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isCheckingOut = true);
+    try {
+      final result = await _quoteService.checkout(
+        payload: {
+          'branch_id': _branchId,
+          'customer_id': customerId,
+          'notes': _invoiceNotes.trim(),
+          'items': [
+            for (final line in lines)
+              {
+                'product_id': SaleData.id(line.item['product_id']),
+                'quantity': line.quantity,
+                'price': line.price,
+              },
+          ],
+          // Shown on the device's list of what waits to be sent.
+          'total_amount': double.parse(total.toStringAsFixed(2)),
+        },
+        receiptItems: [
+          for (final line in lines)
+            {
+              'name': line.item['name'],
+              'quantity': line.quantity,
+              'price': line.price,
+            },
+        ],
+        cashierName: widget.user['name']?.toString() ?? 'كاشير',
+        customerName: '${customer['name']}',
+        probeWhenOffline: _networkAvailable,
+      );
+      if (!mounted) return;
+      if (result['success'] != true) {
+        _showMessage(
+          '${result['message'] ?? 'تعذر حفظ عرض السعر. حاول مرة أخرى.'}',
+          isError: true,
+        );
+        return;
+      }
+      final saved = Map<String, dynamic>.from(result['order'] as Map? ?? {});
+      setState(() {
+        _cart.clear();
+        _paymentMethod = 'cash';
+        _invoiceNotes = '';
+        _recipientName = '';
+        _discountPercent = null;
+        _discount = 0;
+        _deliveryFee = 0;
+        _deliveryDetails = null;
+        _discountValid = true;
+        _activeHeldOrderId = null;
+        _localHeldId = null;
+      });
+      _showMessage(
+        result['queued'] == true
+            ? 'حُفظ عرض السعر طلبيةً على الجهاز دون إنترنت، وسيُرسل عند عودة الاتصال.'
+            : 'حُفظ عرض السعر طلبيةً'
+                  '${saved['order_number'] == null ? '' : ' ${saved['order_number']}'}'
+                  ' للزبون ${customer['name']}. تجدها في «الطلبيات».',
+      );
+    } catch (error) {
+      if (mounted) {
+        _showMessage('تعذر حفظ عرض السعر: $error', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _isCheckingOut = false);
+      _restoreBarcodeFocus();
+    }
+  }
 
   Future<void> _confirmClearCart() async {
     if (_viewingInvoice != null) {
@@ -3557,6 +3725,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                                   'خصم نسبة': _editPercentDiscount,
                                   'تعديل الصافي': _editFinalTotal,
                                   'نسخ': _copyInvoice,
+                                  'حفظ كعرض سعر': _saveAsQuote,
                                   'واتساب': _shareWhatsApp,
                                   'PDF': _exportInvoice,
                                   'ملاحظات': _editInvoiceNotes,

@@ -71,6 +71,7 @@ void main() {
     List<Map<String, dynamic>> extraCustomers = const [],
     Future<void> Function(http.Request)? beforeProducts,
     void Function(Map<String, dynamic>)? onProductUpdate,
+    void Function(Map<String, dynamic>)? onQuote,
   }) {
     ApiClient.client = MockClient((request) async {
       onRequest?.call(request);
@@ -180,6 +181,13 @@ void main() {
         return response({
           'product': {'id': 1, 'name': body['name']},
         });
+      }
+      if (request.url.path.endsWith('/pos/customer-orders') &&
+          request.method == 'POST') {
+        onQuote?.call(Map<String, dynamic>.from(jsonDecode(request.body)));
+        return response({
+          'order': {'id': 30, 'order_number': 'ORD-30', 'status': 'waiting'},
+        }, 201);
       }
       if (request.url.path.endsWith('/pos/orders') && onSale != null) {
         return onSale(Map<String, dynamic>.from(jsonDecode(request.body)));
@@ -3288,6 +3296,67 @@ void main() {
       await tester.tap(find.byKey(const Key('pos-delivery-save')));
       await tester.pumpAndSettle();
       expect(find.text('ملاحظة التوصيل: الطابق الثاني'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testDesktopWidgets(
+    '«عرض سعر» saves the invoice as an order for its customer, not as a sale',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Map<String, dynamic>? quote;
+      var sales = 0;
+      mockServer(
+        onQuote: (body) => quote = body,
+        onRequest: (request) {
+          if (request.url.path.endsWith('/pos/orders')) sales++;
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('pos-tool-عرض سعر'));
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      // Without a customer it says to pick one: the order is saved in their name.
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-quote-dialog')), findsNothing);
+      expect(find.textContaining('اختر الزبون أولاً'), findsOneWidget);
+      PosWorkspace workspace() =>
+          tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+      workspace().onCustomer(5);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-quote-dialog')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('pos-quote-save')));
+      await tester.pumpAndSettle();
+      expect(sales, 0);
+      expect(quote?['customer_id'], 5);
+      expect(quote?['branch_id'], 1);
+      final items = quote?['items'] as List;
+      expect(items.single['product_id'], 1);
+      expect(items.single['quantity'], 1);
+      // The customer's own price, as the invoice line showed it.
+      expect(items.single['price'], 12);
+      expect(workspace().cart, isEmpty);
+      // The earlier messages go first; the saved order's number follows.
+      for (
+        var i = 0;
+        i < 6 && find.textContaining('ORD-30').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+      expect(find.textContaining('ORD-30'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
