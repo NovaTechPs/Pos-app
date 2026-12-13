@@ -23,6 +23,7 @@ import 'dart:convert';
 
 import '../services/customer_service.dart';
 import '../services/api_exception.dart';
+import '../models/offline_balance.dart';
 import '../models/sale_data.dart';
 import '../models/product_catalog.dart';
 import '../services/api_client.dart';
@@ -3376,7 +3377,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
             /* The outbox marks this draft as consumed. */
           }
         }
-        final order = Map<String, dynamic>.from(result['order']);
+        final order = await _withCustomerBalance(
+          Map<String, dynamic>.from(result['order']),
+          queued: result['queued'] == true,
+        );
         // Retain a printable in-memory copy even if post-response storage failed.
         _checkoutRecord = {
           'status': result['queued'] == true ? 'queued' : 'confirmed',
@@ -3415,6 +3419,41 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _isCheckingOut = false);
       _restoreBarcodeFocus();
     }
+  }
+
+  /// A sale saved without internet prints the customer's payment and balances as the device
+  /// works them out (the server's reply carries them for a confirmed sale, which also keeps
+  /// the balance the device starts from current).
+  Future<Map<String, dynamic>> _withCustomerBalance(
+    Map<String, dynamic> order, {
+    required bool queued,
+  }) async {
+    final customerId = SaleData.id(order['customer_id']);
+    if (customerId == null) return order;
+    final customer = _customers
+        .whereType<Map>()
+        .where((c) => SaleData.id(c['id']) == customerId)
+        .firstOrNull;
+    if (!queued) {
+      final balance = SaleData.number(
+        order['current_balance'] ?? order['party']?['current_balance'],
+      );
+      if (customer != null && balance != null) {
+        customer['current_balance'] = balance;
+      }
+      return order;
+    }
+    var pending = const <Map<String, dynamic>>[];
+    try {
+      pending = await ApiClient.offlineStore?.pendingOperations() ?? pending;
+    } catch (_) {
+      // Without the outbox the balance starts from the last one read.
+    }
+    return OfflineBalance.fill(
+      order,
+      known: SaleData.number(customer?['current_balance']),
+      pending: pending,
+    );
   }
 
   double? _productPrice(dynamic product) {
