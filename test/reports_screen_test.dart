@@ -4,10 +4,39 @@ import 'package:waslapos_app/models/report_filters.dart';
 import 'package:waslapos_app/screens/reports_screen.dart';
 import 'package:waslapos_app/screens/purchase_screen.dart';
 import 'package:waslapos_app/screens/sales_invoice_screen.dart';
+import 'package:waslapos_app/services/note_edit_service.dart';
 import 'package:waslapos_app/services/purchase_service.dart';
 import 'package:waslapos_app/services/report_center_service.dart';
 import 'package:waslapos_app/services/sales_invoice_service.dart';
 import 'package:waslapos_app/services/voucher_edit_service.dart';
+
+/// Note 4 is a debit note the user may change.
+class _FakeNotes extends NoteEditService {
+  final saved = <double>[];
+
+  @override
+  Future<Map<String, dynamic>> fetch(int id) async => {
+    'id': id,
+    'title': 'إشعار مدين',
+    'note_number': 'DN-000004',
+    'party': 'ابو رشيد',
+    'amount': 40,
+    'note_date': '2026-11-01',
+    'notes': 'فرق سعر',
+    'editable': true,
+  };
+
+  @override
+  Future<(String, Map<String, dynamic>)> save(
+    int id, {
+    required double amount,
+    required String date,
+    required String notes,
+  }) async {
+    saved.add(amount);
+    return ('تم تعديل إشعار مدين رقم DN-000004.', await fetch(id));
+  }
+}
 
 /// Voucher 2 is a receipt the user may change.
 class _FakeVouchers extends VoucherEditService {
@@ -353,6 +382,7 @@ void main() {
         ..documentRef = {'source_order': 1, 'source_id': 7};
       final opened = <(String, Widget)>[];
       final vouchers = _FakeVouchers();
+      final notes = _FakeNotes();
       await tester.pumpWidget(
         MaterialApp(
           home: ReportsScreen(
@@ -361,6 +391,7 @@ void main() {
             salesInvoices: _FakeSales(),
             purchases: _FakePurchases(),
             vouchers: vouchers,
+            notes: notes,
             openEditor: (context, title, screen) async =>
                 opened.add((title, screen)),
             now: () => DateTime(2026, 11, 27),
@@ -414,15 +445,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened.last.$1, 'فاتورة مبيعات W-7');
 
-      // A debit or credit note has no editor in the app: it opens read-only.
+      // A debit or credit note opens in the note editor and saves.
       service.documentRef = {'source_order': 8, 'source_id': 4};
+      await tester.tap(find.byKey(const Key('report-show')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2026-11-01'));
+      await tester.pumpAndSettle();
+      expect(find.text('إشعار مدين DN-000004'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('note-amount')), '25');
+      await tester.tap(find.byKey(const Key('note-save')));
+      await tester.pumpAndSettle();
+      expect(notes.saved, [25]);
+      expect(find.text('إشعار مدين DN-000004'), findsNothing);
+
+      // A purchase return has no editor in the app: it opens read-only.
+      service.documentRef = {'source_order': 4, 'source_id': 6};
       await tester.tap(find.byKey(const Key('report-show')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('2026-11-01'));
       await tester.pumpAndSettle();
       expect(opened, hasLength(3));
       expect(service.opened, [
-        {'source_order': 8, 'source_id': 4},
+        {'source_order': 4, 'source_id': 6},
       ]);
     },
   );

@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/report_filters.dart';
+import '../services/note_edit_service.dart';
 import '../services/purchase_service.dart';
 import '../services/report_center_service.dart';
 import '../services/sales_invoice_service.dart';
 import '../services/voucher_edit_service.dart';
+import '../widgets/note_edit_dialog.dart';
 import '../widgets/statement_document_dialog.dart';
 import '../widgets/voucher_edit_dialog.dart';
 import 'purchase_screen.dart';
@@ -23,6 +25,7 @@ class ReportsScreen extends StatefulWidget {
     this.salesInvoices,
     this.purchases,
     this.vouchers = const VoucherEditService(),
+    this.notes = const NoteEditService(),
     this.openEditor,
   });
 
@@ -35,6 +38,9 @@ class ReportsScreen extends StatefulWidget {
 
   /// Where a tapped row's receipt or payment voucher is read and saved.
   final VoucherEditService vouchers;
+
+  /// Where a tapped row's debit or credit note is read and saved.
+  final NoteEditService notes;
 
   /// Shows the invoice screen opened on a row's invoice; tests replace the page.
   final Future<void> Function(
@@ -60,18 +66,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
       int.tryParse(widget.user['branch_id']?.toString() ?? '') ?? 0;
 
   /// A row's sales or purchase invoice opens in its own screen, ready for editing, and its
-  /// receipt or payment voucher in the voucher editor; anything else (notes, cashier sales
-  /// without a customer, returns) opens read-only.
+  /// receipt or payment voucher in the voucher editor, its debit or credit note in the note
+  /// editor; anything else (cashier sales without a customer, returns) opens read-only.
   Future<void> _openDocument(Map document) async {
     if (_openingDocument) return;
     final source = int.tryParse('${document['source_order']}') ?? 0;
     final id = int.tryParse('${document['source_id']}') ?? 0;
-    if (source == 5) {
-      final saved = await showVoucherEditor(
-        context,
-        id,
-        service: widget.vouchers,
-      );
+    if (source == 5 || source == 8) {
+      final saved = source == 5
+          ? await showVoucherEditor(context, id, service: widget.vouchers)
+          : await showNoteEditor(context, id, service: widget.notes);
       if (saved && mounted) _load(page: _page);
       return;
     }
