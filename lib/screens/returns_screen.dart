@@ -169,8 +169,9 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
         final order = result['order'];
         setState(() {
           _order = null;
-          _message =
-              'تم حفظ المرتجع ${order['invoice_number']}. قيمة المرتجع: ${order['total']}، والمبلغ المسترد: ${order['paid_amount']}';
+          _message = result['queued'] == true
+              ? 'حُفظ المرتجع ${order['invoice_number']} على الجهاز دون إنترنت (قيمته ${order['total']})، وسيُرحّل عند عودة الاتصال أو بالضغط على «ترحيل».'
+              : 'تم حفظ المرتجع ${order['invoice_number']}. قيمة المرتجع: ${order['total']}، والمبلغ المسترد: ${order['paid_amount']}';
         });
       } else {
         setState(

@@ -82,15 +82,16 @@ class SyncService {
 
   static void endCheckout() => _checkoutActive = false;
 
-  static Future<void> synchronize() => _synchronize();
+  /// The cashier's «ترحيل»: sends every saved document now, even while
+  /// «العمل بدون إنترنت» is on (that choice only stops automatic sending).
+  static Future<void> synchronize() => ApiClient.workOffline.value
+      ? ApiClient.whilePosting(_synchronize)
+      : _synchronize();
 
   static Future<void> _synchronize([
     List<Map<String, dynamic>>? snapshot,
   ]) async {
     if (busy.value) return;
-    if (ApiClient.workOffline.value) {
-      throw StateError('أوقف «العمل بدون إنترنت» أولاً ثم زامن الفواتير.');
-    }
     if (_checkoutActive) {
       throw StateError('انتظر اكتمال حفظ الفاتورة قبل المزامنة.');
     }

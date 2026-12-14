@@ -12,6 +12,7 @@ import 'package:waslapos_app/services/api_config.dart';
 import 'package:waslapos_app/services/automatic_sync.dart';
 import 'package:waslapos_app/services/checkout_service.dart';
 import 'package:waslapos_app/services/network_status.dart';
+import 'package:waslapos_app/services/return_service.dart';
 import 'package:waslapos_app/services/sync_service.dart';
 import 'package:waslapos_app/services/wholesale_service.dart';
 
@@ -405,6 +406,75 @@ void main() {
     expect(first['status'], 'confirmed');
     expect(saved, ['second', 'third', 'first']);
   });
+
+  test(
+    'a return for an invoice opened before is kept offline and sent later',
+    () async {
+      final order = {
+        'id': 40,
+        'branch_id': 3,
+        'invoice_number': 'INV-40',
+        'items': [
+          {'id': 5, 'product_id': 2, 'unit_price': 10, 'remaining_quantity': 3},
+        ],
+      };
+      ApiClient.client = MockClient((_) async => json({'order': order}));
+      final returns = ReturnService();
+      expect((await returns.findInvoice('INV-40'))?['id'], 40);
+
+      noNetwork();
+      ApiClient.offline.value = true;
+      // Looked up once online, the invoice opens again without internet.
+      expect((await returns.findInvoice('INV-40'))?['id'], 40);
+      await expectLater(
+        returns.findInvoice('INV-41'),
+        throwsA(
+          isA<Exception>().having(
+            (e) => '$e',
+            'message',
+            contains('لم تُفتح على هذا الجهاز'),
+          ),
+        ),
+      );
+      final saved = await returns
+          .journal(3)
+          .checkout(
+            payload: {
+              'branch_id': 3,
+              'original_order_id': 40,
+              'items': [
+                {
+                  'product_id': 2,
+                  'original_order_item_id': 5,
+                  'quantity': 1,
+                  'price': 10,
+                },
+              ],
+              'subtotal': 10,
+              'total_amount': 10,
+              'reason': '',
+            },
+            receiptItems: const [],
+            cashierName: 'كاشير',
+          );
+      expect(saved['queued'], isTrue);
+      expect(saved['order']['total'], 10);
+
+      final posted = <String>[];
+      ApiClient.client = MockClient((request) async {
+        if (request.method == 'POST') {
+          posted.add(request.url.path);
+          return json({
+            'return_order': {'id': 90, 'invoice_number': 'RET-90'},
+          }, 201);
+        }
+        return json({'theme': 'blue'});
+      });
+      await SyncService.synchronize();
+      expect(posted, ['/api/orders/returns']);
+      expect((await SyncService.records()).single['status'], 'confirmed');
+    },
+  );
 }
 
 class _FakeNetwork implements NetworkStatusSource {

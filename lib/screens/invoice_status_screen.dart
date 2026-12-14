@@ -74,6 +74,13 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
       switch (record['endpoint']) {
         'wholesale/receipts' => 'سند قبض',
         'wholesale/orders' => 'فاتورة جملة',
+        'vouchers/payments' =>
+          (record['payload'] as Map?)?['supplier_id'] != null
+              ? 'سند دفع'
+              : 'سند صرف',
+        'orders/returns' => 'مرتجع',
+        'pos/purchases' => 'فاتورة مشتريات',
+        'pos/customer-orders' => 'طلب زبون',
         _ => 'فاتورة مبيعات',
       };
 

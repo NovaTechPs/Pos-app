@@ -54,10 +54,19 @@ class ApiClient {
   /// would, so every screen falls back to its saved copy or local invoices.
   static void _refuseWhileWorkingOffline(Uri uri) {
     if (workOffline.value &&
+        Zone.current[_postingNow] != true &&
         uri.origin == Uri.parse(ApiConfig.baseUrl).origin) {
       throw http.ClientException('وضع العمل بدون إنترنت مفعّل', uri);
     }
   }
+
+  static const _postingNow = #waslaPostingNow;
+
+  /// Runs [action] with the server reachable even while working offline: the
+  /// cashier pressed «ترحيل», so the saved documents go now. Other screens keep
+  /// working offline.
+  static Future<T> whilePosting<T>(Future<T> Function() action) =>
+      runZoned(action, zoneValues: {_postingNow: true});
 
   static final cachedAt = ValueNotifier<String?>(null);
 

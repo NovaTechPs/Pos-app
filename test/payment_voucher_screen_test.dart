@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:waslapos_app/screens/payment_voucher_screen.dart';
 import 'package:waslapos_app/services/api_client.dart';
+import 'package:waslapos_app/services/sync_service.dart';
 import 'package:waslapos_app/widgets/customer_picker.dart';
 
 void main() {
@@ -39,8 +40,14 @@ void main() {
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }
+      // The reachability check before a voucher is sent.
+      if (request.url.path.endsWith('/shifts/active')) {
+        return http.Response(jsonEncode({'shift': null}), 200);
+      }
       expect(request.url.path, endsWith('/vouchers/payments'));
       final body = Map<String, dynamic>.from(jsonDecode(request.body));
+      // Each voucher carries an ID so a resend never saves it twice.
+      expect(body.remove('operation_uuid'), isA<String>());
       sent.add(body);
       return http.Response(
         jsonEncode({
@@ -166,20 +173,32 @@ void main() {
     expect(find.text('رصيد المورد: -150.00'), findsOneWidget);
   });
 
-  testWidgets('working offline saves nothing and says why', (tester) async {
-    await open(tester, expense: true);
-    await ApiClient.setWorkOffline(true);
-    addTearDown(() => ApiClient.setWorkOffline(false));
-    await tester.tap(find.text('نوع المصروف'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('إيجار').last);
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('payment-voucher-amount')),
-      '10',
-    );
-    await save(tester);
-    expect(sent, isEmpty);
-    expect(find.textContaining('العمل بدون إنترنت مفعّل'), findsOneWidget);
-  });
+  testWidgets(
+    'working offline keeps the voucher on the device and «ترحيل» sends it',
+    (tester) async {
+      await open(tester, expense: true);
+      await ApiClient.setWorkOffline(true);
+      addTearDown(() => ApiClient.setWorkOffline(false));
+      await tester.tap(find.text('نوع المصروف'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('إيجار').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('payment-voucher-amount')),
+        '10',
+      );
+      await save(tester);
+      expect(sent, isEmpty);
+      expect(find.textContaining('على الجهاز دون إنترنت'), findsOneWidget);
+      final queued = await SyncService.pendingRecords();
+      expect(queued.single['endpoint'], 'vouchers/payments');
+      expect(queued.single['payload']['expense_category'], 'إيجار');
+
+      // «ترحيل» sends it even though «العمل بدون إنترنت» stays on.
+      await tester.runAsync(SyncService.synchronize);
+      expect(ApiClient.workOffline.value, isTrue);
+      expect(sent.single['expense_category'], 'إيجار');
+      expect((await SyncService.records()).single['status'], 'confirmed');
+    },
+  );
 }

@@ -1,20 +1,21 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
 import '../models/sale_data.dart';
 import '../services/api_client.dart';
 import '../services/api_config.dart';
+import '../services/checkout_service.dart';
 import '../services/customer_service.dart';
 import '../services/printer_service.dart';
 import '../widgets/busy_button_content.dart';
 import '../widgets/customer_picker.dart';
+import '../widgets/operation_review.dart';
 
 /// «سند دفع»: money paid to a supplier, taken off its balance. «سند صرف» ([expense]): money
 /// paid out of the till for an expense (rent, electricity…), with no account, as the web
-/// «سند مصروف». Both are saved on the server at once; they need a connection.
+/// «سند مصروف». Without internet both are kept on the device and sent with the
+/// other saved documents (automatically, or by «ترحيل»).
 class PaymentVoucherScreen extends StatefulWidget {
   const PaymentVoucherScreen({
     super.key,
@@ -60,6 +61,10 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
   /// The last voucher saved here, kept for printing again.
   Map<String, dynamic>? _saved;
 
+  /// Keeps each voucher until the server confirms it, and queues it offline.
+  late final CheckoutService _checkout;
+  Map<String, dynamic>? _record;
+
   bool get _expense => widget.expense;
   String get _title => _expense ? 'سند صرف' : 'سند دفع';
   int get _branch => SaleData.id(widget.user['branch_id']) ?? 0;
@@ -73,7 +78,39 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
   @override
   void initState() {
     super.initState();
+    _checkout = CheckoutService(
+      scope: [
+        ApiConfig.baseUrl,
+        widget.user['tenant_id'],
+        widget.user['id'],
+        _branch,
+        _expense ? 'expense-voucher' : 'payment-voucher',
+      ].join('|'),
+      resultKey: 'voucher',
+      offlineEndpoint: 'vouchers/payments',
+      requireOfflineShift: false,
+      send: (payload) => ApiClient.post(
+        Uri.parse('${ApiConfig.baseUrl}/vouchers/payments'),
+        body: payload,
+      ),
+    );
+    unawaited(_readRecord());
     if (!_expense) unawaited(_loadSuppliers());
+  }
+
+  Future<void> _readRecord() async {
+    try {
+      final record = await _checkout.read();
+      if (mounted) setState(() => _record = record);
+    } catch (_) {
+      /* No local record yet. */
+    }
+  }
+
+  /// A voucher whose save the server never confirmed: checked before another is sent.
+  Future<void> _review() async {
+    await reviewOperation(context, _checkout);
+    await _readRecord();
   }
 
   @override
@@ -139,10 +176,8 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
     if (amount == null || amount <= 0 || amount > 999999999) {
       return _message('أدخل مبلغاً صحيحاً');
     }
-    if (ApiClient.workOffline.value) {
-      return _message(
-        'العمل بدون إنترنت مفعّل؛ $_title يُحفظ على الخادم مباشرة. أوقفه ثم احفظ.',
-      );
+    if (CheckoutService.needsReview(_record)) {
+      return _message('تحقق من السند السابق غير المؤكد قبل حفظ سند جديد.');
     }
     // The supplier's balance before this payment, for a server that does not send it back.
     final supplier = _expense ? null : _supplier;
@@ -152,9 +187,8 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
       _busyAction = print ? 'save-print' : 'save';
     });
     try {
-      final response = await ApiClient.post(
-        Uri.parse('${ApiConfig.baseUrl}/vouchers/payments'),
-        body: {
+      final result = await _checkout.checkout(
+        payload: {
           'branch_id': _branch,
           if (_expense)
             'expense_category': _category
@@ -165,25 +199,17 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
           'payment_date': _day,
           if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
         },
+        receiptItems: const [],
+        cashierName: '${widget.user['name'] ?? ''}',
+        customerName: supplier?['name']?.toString(),
       );
-      final data = response.body.isEmpty
-          ? const <String, dynamic>{}
-          : jsonDecode(response.body);
-      if (response.statusCode != 201 ||
-          data is! Map ||
-          data['voucher'] is! Map) {
-        final errors = data is Map ? data['errors'] : null;
-        final first = errors is Map && errors.isNotEmpty
-            ? (errors.values.first as List?)?.firstOrNull
-            : null;
-        _message(
-          first ??
-              (data is Map ? data['message'] : null) ??
-              'تعذر حفظ $_title (${response.statusCode}).',
-        );
+      await _readRecord();
+      if (result['success'] != true) {
+        _message(result['message'] ?? 'تعذر حفظ $_title.');
         return;
       }
-      final voucher = Map<String, dynamic>.from(data['voucher'] as Map);
+      final queued = result['queued'] == true;
+      final voucher = Map<String, dynamic>.from(result['order'] as Map);
       if (supplier != null &&
           known != null &&
           SaleData.number((voucher['party'] as Map?)?['current_balance']) ==
@@ -208,19 +234,13 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
       }
       _clear();
       _message(
-        'تم حفظ $_title ${voucher['voucher_number'] ?? ''}؛ جاهز لسند جديد.',
+        queued
+            ? 'حُفظ $_title ${voucher['voucher_number'] ?? ''} على الجهاز دون إنترنت، وسيُرحّل عند عودة الاتصال أو بالضغط على «ترحيل».'
+            : 'تم حفظ $_title ${voucher['voucher_number'] ?? ''}؛ جاهز لسند جديد.',
       );
       if (print) await _print();
-    } on http.ClientException {
-      _message(
-        'تعذر الوصول إلى الخادم؛ لم يُحفظ $_title. تحقق من الاتصال وأعد المحاولة.',
-      );
-    } on TimeoutException {
-      // The server may still have saved it: check before sending it again.
-      _message(
-        'لم يرد الخادم في الوقت المحدد. راجع سندات الصرف على الموقع قبل إعادة الحفظ حتى لا يتكرر السند.',
-      );
     } catch (error) {
+      await _readRecord();
       _message('تعذر حفظ $_title: $error');
     } finally {
       if (mounted) {
@@ -298,6 +318,18 @@ class _PaymentVoucherScreenState extends State<PaymentVoucherScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (CheckoutService.needsReview(_record))
+                    MaterialBanner(
+                      content: Text(
+                        '$_title سابق لم يتأكد حفظه؛ تحقق منه قبل حفظ سند آخر.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: locked ? null : _review,
+                          child: const Text('التحقق'),
+                        ),
+                      ],
+                    ),
                   Text(
                     _expense
                         ? 'سجّل مصروفاً دُفع من الصندوق (إيجار، كهرباء…). لا يغيّر رصيد أي حساب.'

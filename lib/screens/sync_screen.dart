@@ -271,7 +271,7 @@ class _SyncScreenState extends State<SyncScreen> {
                         title: const Text('العمل بدون إنترنت'),
                         subtitle: Text(
                           working
-                              ? 'البرنامج لا يتصل بالخادم حتى مع وجود إنترنت. تُحفظ الفواتير على هذا الجهاز وتُرسل عند إيقاف هذا الخيار.'
+                              ? 'البرنامج لا يتصل بالخادم حتى مع وجود إنترنت. تُحفظ الفواتير والسندات على هذا الجهاز وتُرسل عند الضغط على «ترحيل» أو عند إيقاف هذا الخيار.'
                               : 'شغّله ليعمل البرنامج من البيانات المحفوظة على الجهاز حتى مع وجود إنترنت.',
                         ),
                       ),
@@ -333,10 +333,7 @@ class _SyncScreenState extends State<SyncScreen> {
                       valueListenable: SyncService.busy,
                       builder: (_, busy, _) => FilledButton.icon(
                         onPressed:
-                            working ||
-                                busy ||
-                                _preparing ||
-                                ApiClient.sessionExpired.value
+                            busy || _preparing || ApiClient.sessionExpired.value
                             ? null
                             : _sync,
                         icon: busy
