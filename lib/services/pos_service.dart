@@ -273,6 +273,8 @@ class PosService {
     _freshCatalogUri = null;
     _freshCatalogBody = null;
     final token = ApiClient.token;
+    // A customer added without internet (negative number) has no prices of its own yet.
+    if (customerId != null && customerId < 0) customerId = null;
     final query = {'branch_id': '$branchId'};
     if (customerId != null) query['customer_id'] = '$customerId';
     final uri = Uri.parse('$baseUrl/pos/products')

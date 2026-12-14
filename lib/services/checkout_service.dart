@@ -197,6 +197,23 @@ class CheckoutService {
           'message': 'راجع العملية السابقة في سجل المبيعات قبل إعادة الإرسال',
         };
       }
+      // A customer added on this device: its server number once it was sent;
+      // until then the document is kept and sent right after the customer.
+      final customers = await SyncService.localCustomerIds();
+      payload =
+          SyncService.withCustomerIds({
+                'payload': payload,
+              }, customers)['payload']
+              as Map<String, dynamic>;
+      final waitsForCustomer =
+          SyncService.unresolvedCustomer(payload, customers) != null;
+      if (waitsForCustomer && offlineEndpoint == null) {
+        return {
+          'success': false,
+          'message':
+              'الزبون الجديد لم يُرحّل بعد. اضغط «ترحيل» ثم أعد المحاولة.',
+        };
+      }
       // Reuse a recent reachability check; the financial endpoint still validates
       // each sale. Offline events, session changes and branch changes bypass it.
       final recentProbe =
@@ -208,6 +225,7 @@ class CheckoutService {
               _probeBranch == payload['branch_id']);
       if (offlineEndpoint != null &&
           !recentProbe &&
+          !waitsForCustomer &&
           (!ApiClient.offline.value || probeWhenOffline)) {
         try {
           final probe = await ApiClient.get(
@@ -240,7 +258,9 @@ class CheckoutService {
           _probeAge.stop();
         }
       }
-      final useOffline = offlineEndpoint != null && ApiClient.offline.value;
+      final useOffline =
+          offlineEndpoint != null &&
+          (ApiClient.offline.value || waitsForCustomer);
       if (useOffline &&
           (payload['invoice_id'] != null || payload['receipt_id'] != null)) {
         return {
@@ -306,6 +326,10 @@ class CheckoutService {
           await _write(queued);
         } catch (_) {
           /* read() recovers from outbox. */
+        }
+        if (waitsForCustomer && !ApiClient.offline.value) {
+          // Online: send the customer and this document now, once this save ends.
+          unawaited(Future(SyncService.synchronizeAutomatically));
         }
         return {'success': true, 'queued': true, 'order': queued['order']};
       }

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/sale_data.dart';
 import 'api_client.dart';
 import 'api_config.dart';
 import 'offline_store.dart';
@@ -105,6 +106,7 @@ class SyncService {
     lastError.value = null;
     var contactedServer = false;
     try {
+      final customers = await localCustomerIds();
       for (var record in snapshot ?? await store.pendingOperations()) {
         if (ApiClient.token != token || ApiClient.sessionExpired.value) break;
         if (const {
@@ -131,6 +133,11 @@ class SyncService {
                 'order': data['result'][resultKey],
                 'message': null,
               });
+              final localId = SaleData.id(record['local_customer_id']);
+              final serverId = SaleData.id(data['result'][resultKey]['id']);
+              if (localId != null && serverId != null) {
+                customers[localId] = serverId;
+              }
               continue;
             }
           }
@@ -151,6 +158,36 @@ class SyncService {
           throw StateError('عملية محلية بلا وردية معتمدة؛ تحتاج مراجعة.');
         }
         if (ApiClient.token != token || ApiClient.sessionExpired.value) break;
+        // A customer added without internet goes first; its documents then
+        // carry the number the server gave it.
+        final local = unresolvedCustomer(record['payload'], customers);
+        if (local != null) {
+          final added = await _customerOperation(store, local);
+          // Refused, gone, or settled by hand without the server's number:
+          // this document cannot name it, so it waits for review.
+          if (added == null ||
+              const {'rejected', 'verified_saved'}.contains(added['status'])) {
+            final message =
+                'لم يُحفظ الزبون الجديد «${added?['order']?['name'] ?? ''}» على الخادم؛ أضفه من جديد واختره في هذا المستند.';
+            await store.saveOperation({
+              ...record,
+              'status': 'rejected',
+              'message': message,
+              'rejected_at': DateTime.now().toUtc().toIso8601String(),
+            });
+            lastError.value = message;
+            continue;
+          }
+          final message = 'ينتظر ترحيل الزبون الجديد أولاً.';
+          await store.saveOperation({...record, 'message': message});
+          lastError.value = message;
+          break;
+        }
+        final resolved = withCustomerIds(record, customers);
+        if (!identical(resolved, record)) {
+          record = resolved;
+          await store.saveOperation(record);
+        }
         record = {...record, 'status': 'sending'};
         await store.saveOperation(record);
         // The sale already happened: the server keeps this time and the
@@ -180,6 +217,11 @@ class SyncService {
             'order': data[resultKey],
             'message': null,
           });
+          final localId = SaleData.id(record['local_customer_id']);
+          final serverId = SaleData.id(data[resultKey]['id']);
+          if (localId != null && serverId != null) {
+            customers[localId] = serverId;
+          }
         } else {
           final rejected =
               response.statusCode >= 400 &&
@@ -337,5 +379,128 @@ class SyncService {
     await store.saveOperation(queued);
     revision.value++;
     return queued;
+  }
+
+  /// The keys of a document that name a customer or supplier.
+  static const _partyKeys = ['customer_id', 'party_id', 'supplier_id'];
+
+  /// A customer added on this device without internet has a negative number
+  /// until the server gives it its own.
+  static bool isLocalCustomer(Object? id) => (SaleData.id(id) ?? 0) < 0;
+
+  /// The server's number for each customer added on this device and already sent.
+  static Future<Map<int, int>> localCustomerIds() async {
+    final ids = <int, int>{};
+    for (final record in await records()) {
+      final local = SaleData.id(record['local_customer_id']);
+      final order = record['order'];
+      final server = order is Map ? SaleData.id(order['id']) : null;
+      if (record['status'] == 'confirmed' &&
+          local != null &&
+          server != null &&
+          server > 0) {
+        ids[local] = server;
+      }
+    }
+    return ids;
+  }
+
+  /// The temporary number of a customer [payload] names that the server has
+  /// not received yet.
+  static int? unresolvedCustomer(Object? payload, Map<int, int> ids) {
+    if (payload is! Map) return null;
+    for (final key in _partyKeys) {
+      final id = SaleData.id(payload[key]);
+      if (id != null && id < 0 && !ids.containsKey(id)) return id;
+    }
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> _customerOperation(
+    OfflineStore store,
+    int localId,
+  ) async {
+    for (final record in await store.operations()) {
+      if (SaleData.id(record['local_customer_id']) == localId) return record;
+    }
+    return null;
+  }
+
+  /// [record] with every local customer number in its document replaced by the
+  /// server's; the same map when there is none.
+  static Map<String, dynamic> withCustomerIds(
+    Map<String, dynamic> record,
+    Map<int, int> ids,
+  ) {
+    Map<String, dynamic>? swap(Object? value) {
+      if (value is! Map) return null;
+      Map<String, dynamic>? changed;
+      for (final key in _partyKeys) {
+        final id = SaleData.id(value[key]);
+        final server = id == null ? null : ids[id];
+        if (server != null) {
+          (changed ??= Map<String, dynamic>.from(value))[key] = server;
+        }
+      }
+      return changed;
+    }
+
+    final payload = swap(record['payload']);
+    if (payload == null) return record;
+    return {
+      ...record,
+      'payload': payload,
+      if (record['order'] is Map)
+        'order': swap(record['order']) ?? record['order'],
+    };
+  }
+
+  /// Keeps a customer added without internet on this device, to be sent before
+  /// the documents made for it. Returns the customer as the screens show it,
+  /// with its temporary negative number.
+  static Future<Map<String, dynamic>> enqueueCustomer({
+    required OfflineStore store,
+    required String operationUuid,
+    required Map<String, dynamic> payload,
+    String status = 'queued',
+  }) async {
+    final localId = -DateTime.now().microsecondsSinceEpoch;
+    final customer = <String, dynamic>{
+      'id': localId,
+      'name': payload['name'],
+      'phone': payload['phone'],
+      'type': 'customer',
+      'current_balance': 0,
+      'offline_pending': true,
+    };
+    await store.saveOperation({
+      'status': status,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'payload': {...payload, 'operation_uuid': operationUuid},
+      'order': customer,
+      'endpoint': 'customers',
+      'result_key': 'customer',
+      'requires_shift': false,
+      'offline_shift_id': null,
+      'local_customer_id': localId,
+      'customer_name': payload['name'],
+    });
+    revision.value++;
+    return customer;
+  }
+
+  /// Customers added on this device: those still waiting to be sent, and the
+  /// server's copy of those sent since the saved list was read.
+  static Future<List<Map<String, dynamic>>> addedCustomers() async {
+    final added = <Map<String, dynamic>>[];
+    for (final record in await records()) {
+      if (record['local_customer_id'] == null ||
+          record['status'] == 'rejected' ||
+          record['order'] is! Map) {
+        continue;
+      }
+      added.add(Map<String, dynamic>.from(record['order'] as Map));
+    }
+    return added;
   }
 }

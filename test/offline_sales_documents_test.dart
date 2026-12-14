@@ -11,6 +11,7 @@ import 'package:waslapos_app/services/api_client.dart';
 import 'package:waslapos_app/services/api_config.dart';
 import 'package:waslapos_app/services/automatic_sync.dart';
 import 'package:waslapos_app/services/checkout_service.dart';
+import 'package:waslapos_app/services/customer_service.dart';
 import 'package:waslapos_app/services/network_status.dart';
 import 'package:waslapos_app/services/return_service.dart';
 import 'package:waslapos_app/services/sync_service.dart';
@@ -475,6 +476,171 @@ void main() {
       expect((await SyncService.records()).single['status'], 'confirmed');
     },
   );
+
+  group('a customer added without internet', () {
+    Future<Map<String, dynamic>> addOffline() async {
+      noNetwork();
+      ApiClient.offline.value = true;
+      final added = await CustomerService().createCustomer(
+        name: 'زبون جديد',
+        phone: '0590000000',
+      );
+      expect(added['queued'], isTrue);
+      return Map<String, dynamic>.from(added['customer']);
+    }
+
+    test(
+      'is sent first, and its invoice carries the number the server gave it',
+      () async {
+        // The customer list saved earlier.
+        ApiClient.client = MockClient(
+          (_) async => json({
+            'customers': [
+              {'id': 9, 'name': 'قديم'},
+            ],
+          }),
+        );
+        await CustomerService().fetchCustomers();
+
+        final customer = await addOffline();
+        expect(customer['id'], lessThan(0));
+        final listed = await CustomerService().fetchCustomers(
+          preferCache: true,
+        );
+        expect(listed.map((row) => row['name']), ['قديم', 'زبون جديد']);
+
+        final sale = await invoices().checkout(
+          payload: {...invoice, 'customer_id': customer['id']},
+          receiptItems: const [],
+          cashierName: 'مندوب',
+        );
+        expect(sale['queued'], isTrue);
+
+        final posted = <String, Map>{};
+        ApiClient.client = MockClient((request) async {
+          if (request.method != 'POST') return json({'theme': 'blue'});
+          final body = jsonDecode(request.body) as Map;
+          posted[request.url.path] = body;
+          return request.url.path.endsWith('/customers')
+              ? json({
+                  'customer': {'id': 77, 'name': body['name']},
+                }, 201)
+              : json({
+                  'order': {'id': 51, 'invoice_number': 'INV-51'},
+                }, 201);
+        });
+        await SyncService.synchronize();
+
+        expect(posted.keys, ['/api/customers', '/api/pos/orders']);
+        expect(posted['/api/customers']!['branch_id'], 3);
+        expect(posted['/api/customers']!['operation_uuid'], isNotEmpty);
+        expect(posted['/api/pos/orders']!['customer_id'], 77);
+        final records = await SyncService.records();
+        expect(records.map((row) => row['status']), everyElement('confirmed'));
+        // The saved list still shows the customer, now with its server number.
+        final after = await CustomerService().fetchCustomers(preferCache: true);
+        expect(after.map((row) => row['id']), [9, 77]);
+
+        // A later sale for the same customer goes straight out with the server number.
+        ApiClient.offline.value = false;
+        ApiClient.client = MockClient((request) async {
+          if (request.method == 'GET') return json({'active_shift': null});
+          posted['later'] = jsonDecode(request.body) as Map;
+          return json({
+            'order': {'id': 52, 'invoice_number': 'INV-52'},
+          }, 201);
+        });
+        final later = await invoices().checkout(
+          payload: {...invoice, 'customer_id': customer['id']},
+          receiptItems: const [],
+          cashierName: 'مندوب',
+        );
+        expect(later['queued'], isNull);
+        expect(posted['later']!['customer_id'], 77);
+      },
+    );
+
+    test(
+      'an invoice for it made online waits for it and follows it out',
+      () async {
+        final customer = await addOffline();
+        final posted = <String>[];
+        ApiClient.offline.value = false;
+        ApiClient.client = MockClient((request) async {
+          if (request.method != 'POST') return json({'theme': 'blue'});
+          posted.add(request.url.path);
+          return request.url.path.endsWith('/customers')
+              ? json({
+                  'customer': {'id': 78},
+                }, 201)
+              : json({
+                  'order': {'id': 53, 'invoice_number': 'INV-53'},
+                }, 201);
+        });
+        final sale = await invoices().checkout(
+          payload: {...invoice, 'customer_id': customer['id']},
+          receiptItems: const [],
+          cashierName: 'مندوب',
+        );
+        expect(sale['queued'], isTrue);
+        await SyncService.synchronize();
+        expect(posted, ['/api/customers', '/api/pos/orders']);
+      },
+    );
+
+    test('a connection lost while adding it is asked about before it is sent again', () async {
+      final lookedUp = <String>[];
+      ApiClient.client = MockClient((request) async {
+        throw http.ClientException('connection reset');
+      });
+      final added = await CustomerService().createCustomer(name: 'زبون');
+      expect(added['queued'], isTrue);
+      expect((await SyncService.records()).single['status'], 'uncertain');
+
+      var posts = 0;
+      ApiClient.client = MockClient((request) async {
+        if (request.url.path.contains('/sale-operations/')) {
+          lookedUp.add(request.url.path);
+          return json({'message': 'not found'}, 404);
+        }
+        posts++;
+        return json({
+          'customer': {'id': 79},
+        }, 201);
+      });
+      await SyncService.synchronize();
+      expect(lookedUp, hasLength(1));
+      expect(posts, 1);
+      expect((await SyncService.records()).single['status'], 'confirmed');
+    });
+
+    test('refused by the server, its invoice is held for review', () async {
+      final customer = await addOffline();
+      await invoices().checkout(
+        payload: {...invoice, 'customer_id': customer['id']},
+        receiptItems: const [],
+        cashierName: 'مندوب',
+      );
+      final posted = <String>[];
+      ApiClient.client = MockClient((request) async {
+        posted.add(request.url.path);
+        return json({
+          'message': 'الاسم مطلوب',
+          'errors': {
+            'name': ['الاسم مطلوب'],
+          },
+        }, 422);
+      });
+      await SyncService.synchronize();
+      expect(posted, ['/api/customers']);
+      final records = await SyncService.records();
+      expect(records.map((row) => row['status']), everyElement('rejected'));
+      expect(
+        records.firstWhere((row) => row['endpoint'] == 'pos/orders')['message'],
+        contains('لم يُحفظ الزبون الجديد'),
+      );
+    });
+  });
 }
 
 class _FakeNetwork implements NetworkStatusSource {

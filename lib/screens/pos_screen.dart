@@ -903,6 +903,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
             onPressed: () async {
               if (nameController.text.trim().isEmpty) return;
               final result = await _customerService.createCustomer(
+                branchId: _branchId,
                 name: nameController.text.trim(),
                 phone: phoneController.text.trim().isNotEmpty
                     ? phoneController.text.trim()
@@ -918,8 +919,12 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                 await _reloadProductsForCustomer(SaleData.id(newCust['id']));
                 if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('تم إضافة العميل بنجاح وتحديده للفاتورة'),
+                  SnackBar(
+                    content: Text(
+                      result['queued'] == true
+                          ? 'حُفظ العميل على الجهاز دون إنترنت وحُدد للفاتورة؛ سيُرحّل قبل فواتيره.'
+                          : 'تم إضافة العميل بنجاح وتحديده للفاتورة',
+                    ),
                     backgroundColor: Colors.green,
                   ),
                 );
