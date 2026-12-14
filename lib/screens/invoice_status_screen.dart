@@ -80,6 +80,8 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
               : 'سند صرف',
         'orders/returns' => 'مرتجع',
         'customers' => 'زبون جديد',
+        'shifts/open' => 'فتح وردية',
+        'shifts/close' => 'إغلاق وردية',
         'pos/purchases' => 'فاتورة مشتريات',
         'pos/customer-orders' => 'طلب زبون',
         _ => 'فاتورة مبيعات',

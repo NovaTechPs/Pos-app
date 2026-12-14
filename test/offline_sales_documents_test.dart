@@ -14,6 +14,7 @@ import 'package:waslapos_app/services/checkout_service.dart';
 import 'package:waslapos_app/services/customer_service.dart';
 import 'package:waslapos_app/services/network_status.dart';
 import 'package:waslapos_app/services/return_service.dart';
+import 'package:waslapos_app/services/shift_service.dart';
 import 'package:waslapos_app/services/sync_service.dart';
 import 'package:waslapos_app/services/wholesale_service.dart';
 
@@ -640,6 +641,237 @@ void main() {
         contains('لم يُحفظ الزبون الجديد'),
       );
     });
+  });
+
+  group('a shift without internet', () {
+    CheckoutService sales() => CheckoutService(
+      scope: 'pos-shift-test',
+      offlineEndpoint: 'pos/orders',
+      send: (payload) => ApiClient.post(
+        Uri.parse('${ApiConfig.baseUrl}/pos/orders'),
+        body: payload,
+      ),
+    );
+    Future<Map<String, dynamic>> sell(Object? shiftId, String note) =>
+        sales().checkout(
+          payload: {...invoice, 'notes': note},
+          receiptItems: const [],
+          cashierName: 'كاشير',
+          offlineShiftId: shiftId,
+        );
+
+    test(
+      'is opened, sold in, closed and opened again, then sent in that order',
+      () async {
+        noNetwork();
+        ApiClient.offline.value = true;
+        final shifts = ShiftService();
+        final opened = await shifts.openShift(branchId: 3, openingCash: 50);
+        expect(opened['queued'], isTrue);
+        final first = opened['shift'] as Map<String, dynamic>;
+        expect(first['id'], lessThan(0));
+        expect((await shifts.fetchActiveShift(3))?['id'], first['id']);
+
+        expect((await sell(first['id'], 'one'))['queued'], isTrue);
+        final closed = await shifts.closeShift(
+          shiftId: first['id'],
+          actualCash: 60,
+          expectedCash: 99,
+          branchId: 3,
+        );
+        expect(closed['queued'], isTrue);
+        expect(await shifts.fetchActiveShift(3), isNull);
+
+        final second =
+            (await shifts.openShift(branchId: 3, openingCash: 0))['shift']
+                as Map<String, dynamic>;
+        expect((await sell(second['id'], 'two'))['queued'], isTrue);
+
+        final sent = <(String, Map)>[];
+        var nextShift = 500;
+        ApiClient.client = MockClient((request) async {
+          if (request.method != 'POST') return json({'theme': 'blue'});
+          final body = jsonDecode(request.body) as Map;
+          final path = request.url.path.replaceFirst('/api/', '');
+          sent.add((path, body));
+          return switch (path) {
+            'shifts/open' => json({
+              'shift': {'id': ++nextShift, 'status': 'open'},
+            }, 201),
+            'shifts/close' => json({
+              'shift': {'id': body['shift_id'], 'status': 'closed'},
+            }),
+            _ => json({
+              'order': {'id': sent.length, 'invoice_number': 'INV'},
+            }, 201),
+          };
+        });
+        await SyncService.synchronize();
+
+        expect(sent.map((row) => row.$1), [
+          'shifts/open',
+          'pos/orders',
+          'shifts/close',
+          'shifts/open',
+          'pos/orders',
+        ]);
+        expect(sent[0].$2['opening_cash'], 50);
+        expect(sent[0].$2['offline_sold_at'], isNotEmpty);
+        expect(sent[1].$2['offline_shift_id'], 501);
+        expect(sent[2].$2['shift_id'], 501);
+        expect(sent[2].$2['actual_cash'], 60);
+        // The server works out the expected cash from what reached it.
+        expect(sent[2].$2.containsKey('expected_cash'), isFalse);
+        expect(sent[4].$2['offline_shift_id'], 502);
+        expect(
+          (await SyncService.records()).map((row) => row['status']),
+          everyElement('confirmed'),
+        );
+
+        // Still offline afterwards: the device knows the second shift's own number.
+        noNetwork();
+        expect((await shifts.fetchActiveShift(3))?['id'], 502);
+      },
+    );
+
+    test(
+      'closing online while its sales wait keeps the close behind them',
+      () async {
+        noNetwork();
+        ApiClient.offline.value = true;
+        expect((await sell(40, 'waiting'))['queued'], isTrue);
+
+        final sent = <String>[];
+        ApiClient.offline.value = false;
+        ApiClient.client = MockClient((request) async {
+          if (request.method != 'POST') return json({'theme': 'blue'});
+          sent.add(request.url.path);
+          return request.url.path.endsWith('/shifts/close')
+              ? json({
+                  'shift': {'id': 40, 'status': 'closed'},
+                })
+              : json({
+                  'order': {'id': 61, 'invoice_number': 'INV-61'},
+                }, 201);
+        });
+        final closed = await ShiftService().closeShift(
+          shiftId: 40,
+          actualCash: 30,
+          branchId: 3,
+        );
+        expect(closed['queued'], isTrue);
+        await SyncService.synchronize();
+        expect(sent, ['/api/pos/orders', '/api/shifts/close']);
+      },
+    );
+
+    test(
+      'when a shift is already open on the server, its sales join that one',
+      () async {
+        noNetwork();
+        ApiClient.offline.value = true;
+        final shift =
+            (await ShiftService().openShift(
+                  branchId: 3,
+                  openingCash: 0,
+                ))['shift']
+                as Map<String, dynamic>;
+        await sell(shift['id'], 'joined');
+        final sent = <String, Map>{};
+        ApiClient.client = MockClient((request) async {
+          if (request.url.path.endsWith('/shifts/active')) {
+            return json({
+              'active_shift': {'id': 900, 'status': 'open'},
+            });
+          }
+          sent[request.url.path] = jsonDecode(request.body) as Map;
+          return request.url.path.endsWith('/shifts/open')
+              ? json({
+                  'message': 'يوجد بالفعل وردية مفتوحة لك في هذا الفرع.',
+                }, 409)
+              : json({
+                  'order': {'id': 62, 'invoice_number': 'INV-62'},
+                }, 201);
+        });
+        await SyncService.synchronize();
+        expect(sent['/api/pos/orders']!['offline_shift_id'], 900);
+        expect(
+          (await SyncService.records()).map((row) => row['status']),
+          everyElement('confirmed'),
+        );
+      },
+    );
+
+    test(
+      'refused by the server, the sales made in it wait for review',
+      () async {
+        noNetwork();
+        ApiClient.offline.value = true;
+        final shift =
+            (await ShiftService().openShift(
+                  branchId: 3,
+                  openingCash: 0,
+                ))['shift']
+                as Map<String, dynamic>;
+        await sell(shift['id'], 'orphan');
+        final sent = <String>[];
+        ApiClient.client = MockClient((request) async {
+          sent.add(request.url.path);
+          return json({'message': 'الفرع غير موجود'}, 422);
+        });
+        await SyncService.synchronize();
+        expect(sent, ['/api/shifts/open']);
+        final records = await SyncService.records();
+        expect(records.map((row) => row['status']), everyElement('rejected'));
+        expect(
+          records.firstWhere(
+            (row) => row['endpoint'] == 'pos/orders',
+          )['message'],
+          contains('لم تُفتح الوردية المحلية'),
+        );
+      },
+    );
+
+    test(
+      'a close the server already made does not hold back what follows',
+      () async {
+        noNetwork();
+        ApiClient.offline.value = true;
+        await ShiftService().closeShift(
+          shiftId: 40,
+          actualCash: 0,
+          branchId: 3,
+        );
+        final next =
+            (await ShiftService().openShift(
+                  branchId: 3,
+                  openingCash: 0,
+                ))['shift']
+                as Map<String, dynamic>;
+        await sell(next['id'], 'after');
+        final sent = <String>[];
+        ApiClient.client = MockClient((request) async {
+          sent.add(request.url.path);
+          return switch (request.url.path.replaceFirst('/api/', '')) {
+            'shifts/close' => json({
+              'message': 'هذه الوردية مغلقة بالفعل.',
+            }, 409),
+            'shifts/open' => json({
+              'shift': {'id': 41},
+            }, 201),
+            _ => json({
+              'order': {'id': 63, 'invoice_number': 'INV-63'},
+            }, 201),
+          };
+        });
+        await SyncService.synchronize();
+        expect(sent, [
+          '/api/shifts/close',
+          '/api/shifts/open',
+          '/api/pos/orders',
+        ]);
+      },
+    );
   });
 }
 

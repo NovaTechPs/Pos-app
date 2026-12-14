@@ -818,7 +818,15 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('النقدية الافتتاحية: ${active['opening_cash']}'),
-          if (summary != null) ...[
+          if (ApiClient.offline.value || active['offline_pending'] == true)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'دون إنترنت: يُحفظ الإغلاق على الجهاز ويُرحّل بعد فواتير الوردية، ويحسب الخادم النقدية المتوقعة والفرق عندها.',
+                style: TextStyle(color: Colors.orange),
+              ),
+            ),
+          if (summary != null && !ApiClient.offline.value) ...[
             Text('المقبوضات النقدية: ${summary['cash_receipts']}'),
             Text('المدفوعات النقدية: ${summary['cash_payments']}'),
             const SizedBox(height: 6),

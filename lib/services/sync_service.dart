@@ -106,7 +106,7 @@ class SyncService {
     lastError.value = null;
     var contactedServer = false;
     try {
-      final customers = await localCustomerIds();
+      final customers = await localIds();
       for (var record in snapshot ?? await store.pendingOperations()) {
         if (ApiClient.token != token || ApiClient.sessionExpired.value) break;
         if (const {
@@ -133,7 +133,7 @@ class SyncService {
                 'order': data['result'][resultKey],
                 'message': null,
               });
-              final localId = SaleData.id(record['local_customer_id']);
+              final localId = _localIdOf(record);
               final serverId = SaleData.id(data['result'][resultKey]['id']);
               if (localId != null && serverId != null) {
                 customers[localId] = serverId;
@@ -158,17 +158,22 @@ class SyncService {
           throw StateError('عملية محلية بلا وردية معتمدة؛ تحتاج مراجعة.');
         }
         if (ApiClient.token != token || ApiClient.sessionExpired.value) break;
-        // A customer added without internet goes first; its documents then
-        // carry the number the server gave it.
-        final local = unresolvedCustomer(record['payload'], customers);
+        // A customer added or a shift opened without internet goes first; its
+        // documents then carry the number the server gave it.
+        final local = unresolvedLocalId({
+          ...?record['payload'] as Map?,
+          'record_shift': record['offline_shift_id'],
+        }, customers);
         if (local != null) {
-          final added = await _customerOperation(store, local);
+          final added = await _localOperation(store, local);
+          final shift = added?['local_shift_id'] != null;
           // Refused, gone, or settled by hand without the server's number:
           // this document cannot name it, so it waits for review.
           if (added == null ||
               const {'rejected', 'verified_saved'}.contains(added['status'])) {
-            final message =
-                'لم يُحفظ الزبون الجديد «${added?['order']?['name'] ?? ''}» على الخادم؛ أضفه من جديد واختره في هذا المستند.';
+            final message = shift
+                ? 'لم تُفتح الوردية المحلية على الخادم (${added?['message'] ?? ''})؛ هذا المستند يحتاج مراجعة.'
+                : 'لم يُحفظ الزبون الجديد «${added?['order']?['name'] ?? ''}» على الخادم؛ أضفه من جديد واختره في هذا المستند.';
             await store.saveOperation({
               ...record,
               'status': 'rejected',
@@ -178,12 +183,14 @@ class SyncService {
             lastError.value = message;
             continue;
           }
-          final message = 'ينتظر ترحيل الزبون الجديد أولاً.';
+          final message = shift
+              ? 'ينتظر ترحيل فتح الوردية أولاً.'
+              : 'ينتظر ترحيل الزبون الجديد أولاً.';
           await store.saveOperation({...record, 'message': message});
           lastError.value = message;
           break;
         }
-        final resolved = withCustomerIds(record, customers);
+        final resolved = withLocalIds(record, customers);
         if (!identical(resolved, record)) {
           record = resolved;
           await store.saveOperation(record);
@@ -217,16 +224,40 @@ class SyncService {
             'order': data[resultKey],
             'message': null,
           });
-          final localId = SaleData.id(record['local_customer_id']);
+          final localId = _localIdOf(record);
           final serverId = SaleData.id(data[resultKey]['id']);
           if (localId != null && serverId != null) {
             customers[localId] = serverId;
           }
         } else {
+          // A shift opened on this device while one was already open on the
+          // server (from another device): its documents join that shift.
+          if (record['endpoint'] == 'shifts/open' &&
+              response.statusCode == 409) {
+            final open = await _serverOpenShift(record['payload']);
+            final localId = _localIdOf(record);
+            final serverId = SaleData.id(open?['id']);
+            if (open != null && localId != null && serverId != null) {
+              await store.saveOperation({
+                ...record,
+                'status': 'confirmed',
+                'order': open,
+                'message': 'كانت لديك وردية مفتوحة على الخادم؛ رُبطت بها فواتير هذه الوردية.',
+              });
+              customers[localId] = serverId;
+              continue;
+            }
+          }
+          // A close for a shift the server already closed changes nothing:
+          // it must not hold back the documents behind it.
+          final settledShift =
+              record['endpoint'] == 'shifts/close' &&
+              response.statusCode == 409;
           final rejected =
-              response.statusCode >= 400 &&
-              response.statusCode < 500 &&
-              !const {408, 409}.contains(response.statusCode);
+              settledShift ||
+              (response.statusCode >= 400 &&
+                  response.statusCode < 500 &&
+                  !const {408, 409}.contains(response.statusCode));
           final errors = data is Map ? data['errors'] : null;
           final first = errors is Map && errors.isNotEmpty
               ? errors.values.first
@@ -381,18 +412,26 @@ class SyncService {
     return queued;
   }
 
-  /// The keys of a document that name a customer or supplier.
-  static const _partyKeys = ['customer_id', 'party_id', 'supplier_id'];
+  /// The keys of a document that name a customer, supplier or shift, which
+  /// may still hold a temporary number from this device.
+  static const _localKeys = [
+    'customer_id',
+    'party_id',
+    'supplier_id',
+    'offline_shift_id',
+    'shift_id',
+    'record_shift',
+  ];
 
-  /// A customer added on this device without internet has a negative number
-  /// until the server gives it its own.
-  static bool isLocalCustomer(Object? id) => (SaleData.id(id) ?? 0) < 0;
+  static int? _localIdOf(Map record) =>
+      SaleData.id(record['local_customer_id'] ?? record['local_shift_id']);
 
-  /// The server's number for each customer added on this device and already sent.
-  static Future<Map<int, int>> localCustomerIds() async {
+  /// The server's number for each customer added, or shift opened, on this
+  /// device and already sent.
+  static Future<Map<int, int>> localIds() async {
     final ids = <int, int>{};
     for (final record in await records()) {
-      final local = SaleData.id(record['local_customer_id']);
+      final local = _localIdOf(record);
       final order = record['order'];
       final server = order is Map ? SaleData.id(order['id']) : null;
       if (record['status'] == 'confirmed' &&
@@ -405,37 +444,37 @@ class SyncService {
     return ids;
   }
 
-  /// The temporary number of a customer [payload] names that the server has
-  /// not received yet.
-  static int? unresolvedCustomer(Object? payload, Map<int, int> ids) {
+  /// The temporary number of a customer or shift [payload] names that the
+  /// server has not received yet.
+  static int? unresolvedLocalId(Object? payload, Map<int, int> ids) {
     if (payload is! Map) return null;
-    for (final key in _partyKeys) {
+    for (final key in _localKeys) {
       final id = SaleData.id(payload[key]);
       if (id != null && id < 0 && !ids.containsKey(id)) return id;
     }
     return null;
   }
 
-  static Future<Map<String, dynamic>?> _customerOperation(
+  static Future<Map<String, dynamic>?> _localOperation(
     OfflineStore store,
     int localId,
   ) async {
     for (final record in await store.operations()) {
-      if (SaleData.id(record['local_customer_id']) == localId) return record;
+      if (_localIdOf(record) == localId) return record;
     }
     return null;
   }
 
-  /// [record] with every local customer number in its document replaced by the
-  /// server's; the same map when there is none.
-  static Map<String, dynamic> withCustomerIds(
+  /// [record] with every temporary customer or shift number in its document
+  /// replaced by the server's; the same map when there is none.
+  static Map<String, dynamic> withLocalIds(
     Map<String, dynamic> record,
     Map<int, int> ids,
   ) {
     Map<String, dynamic>? swap(Object? value) {
       if (value is! Map) return null;
       Map<String, dynamic>? changed;
-      for (final key in _partyKeys) {
+      for (final key in _localKeys) {
         final id = SaleData.id(value[key]);
         final server = id == null ? null : ids[id];
         if (server != null) {
@@ -446,12 +485,15 @@ class SyncService {
     }
 
     final payload = swap(record['payload']);
-    if (payload == null) return record;
+    final shift = SaleData.id(record['offline_shift_id']);
+    final serverShift = shift == null ? null : ids[shift];
+    if (payload == null && serverShift == null) return record;
     return {
       ...record,
-      'payload': payload,
+      'payload': payload ?? record['payload'],
       if (record['order'] is Map)
         'order': swap(record['order']) ?? record['order'],
+      'offline_shift_id': serverShift ?? record['offline_shift_id'],
     };
   }
 
@@ -502,5 +544,138 @@ class SyncService {
       added.add(Map<String, dynamic>.from(record['order'] as Map));
     }
     return added;
+  }
+
+  static const _shiftEndpoints = {'shifts/open', 'shifts/close'};
+
+  static Future<Map<String, dynamic>?> _serverOpenShift(Object? payload) async {
+    final branch = payload is Map ? payload['branch_id'] : null;
+    try {
+      final response = await ApiClient.get(
+        Uri.parse('${ApiConfig.baseUrl}/shifts/active?branch_id=$branch'),
+      );
+      if (response.statusCode != 200) return null;
+      final shift = jsonDecode(response.body)['active_shift'];
+      return shift is Map ? Map<String, dynamic>.from(shift) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static const _unsent = {'queued', 'sending', 'uncertain'};
+
+  /// Keeps a shift opened without internet; returns it as the screens show it,
+  /// with a temporary negative number its sales carry until it is sent.
+  static Future<Map<String, dynamic>> enqueueShiftOpen({
+    required OfflineStore store,
+    required String operationUuid,
+    required Map<String, dynamic> payload,
+    String status = 'queued',
+  }) async {
+    final localId = -DateTime.now().microsecondsSinceEpoch;
+    final now = DateTime.now().toUtc().toIso8601String();
+    final shift = <String, dynamic>{
+      'id': localId,
+      'branch_id': payload['branch_id'],
+      'opening_cash': payload['opening_cash'],
+      'notes': payload['notes'],
+      'status': 'open',
+      'opened_at': now,
+      'offline_pending': true,
+    };
+    await store.saveOperation({
+      'status': status,
+      'created_at': now,
+      'payload': {...payload, 'operation_uuid': operationUuid},
+      'order': shift,
+      'endpoint': 'shifts/open',
+      'result_key': 'shift',
+      'requires_shift': false,
+      'offline_shift_id': null,
+      'local_shift_id': localId,
+    });
+    revision.value++;
+    return shift;
+  }
+
+  /// Keeps a shift's close; it is sent after every document made in it.
+  static Future<void> enqueueShiftClose({
+    required OfflineStore store,
+    required String operationUuid,
+    required Map<String, dynamic> payload,
+    String status = 'queued',
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await store.saveOperation({
+      'status': status,
+      'created_at': now,
+      'payload': {...payload, 'operation_uuid': operationUuid},
+      'order': {
+        'id': payload['shift_id'],
+        'status': 'closed',
+        'closed_at': now,
+        'actual_cash': payload['actual_cash'],
+        'offline_pending': true,
+      },
+      'endpoint': 'shifts/close',
+      'result_key': 'shift',
+      'requires_shift': false,
+      'offline_shift_id': null,
+    });
+    revision.value++;
+  }
+
+  /// Whether a shift opened or closed on this device is still to be sent.
+  static Future<bool> hasUnsentShift() async => (await records()).any(
+    (record) =>
+        _shiftEndpoints.contains(record['endpoint']) &&
+        _unsent.contains(record['status']),
+  );
+
+  /// Whether documents made in [shiftId] are still to be sent.
+  static Future<bool> hasUnsentIn(Object? shiftId) async {
+    final id = SaleData.id(shiftId);
+    return (await records()).any(
+      (record) =>
+          _unsent.contains(record['status']) &&
+          record['endpoint'] != 'shifts/close' &&
+          (SaleData.id(record['offline_shift_id']) == id ||
+              _localIdOf(record) == id),
+    );
+  }
+
+  /// The branch's shift as this device last opened or closed it, when that is
+  /// newer than what the server said ([serverAt], null for a fresh answer):
+  /// `(known: true, shift: null)` after a close. `known` is false otherwise.
+  static Future<({bool known, Map<String, dynamic>? shift})> localShift(
+    int branchId, {
+    DateTime? serverAt,
+    bool fresh = false,
+  }) async {
+    Map<String, dynamic>? latest;
+    for (final record in await records()) {
+      if (!_shiftEndpoints.contains(record['endpoint']) ||
+          const {'rejected', 'verified_saved'}.contains(record['status']) ||
+          SaleData.id((record['payload'] as Map?)?['branch_id']) != branchId) {
+        continue;
+      }
+      if (latest == null ||
+          '${record['created_at']}'.compareTo('${latest['created_at']}') > 0) {
+        latest = record;
+      }
+    }
+    if (latest == null) return (known: false, shift: null);
+    final unsent = _unsent.contains(latest['status']);
+    final made = DateTime.tryParse('${latest['created_at']}');
+    final newer =
+        !fresh &&
+        (serverAt == null || (made != null && made.isAfter(serverAt)));
+    if (!unsent && !newer) return (known: false, shift: null);
+    if (latest['endpoint'] == 'shifts/close') return (known: true, shift: null);
+    final shift = latest['order'];
+    return (
+      known: true,
+      shift: shift is Map ? Map<String, dynamic>.from(shift) : null,
+    );
   }
 }
