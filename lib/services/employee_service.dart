@@ -3,17 +3,13 @@ import 'dart:convert';
 import 'api_config.dart';
 
 import 'api_client.dart';
-import 'api_exception.dart';
+import 'saved_copy.dart';
 
 class EmployeeService {
   static String get baseUrl => ApiConfig.baseUrl;
 
-  Future<Map<String, dynamic>> fetchProfile() async {
-    final response = await ApiClient.get(
-      Uri.parse('$baseUrl/employee/profile'),
-    );
-    return ApiException.decode(response);
-  }
+  Future<Map<String, dynamic>> fetchProfile() =>
+      SavedCopy.read(Uri.parse('$baseUrl/employee/profile'));
 
   Future<Map<String, dynamic>> clock({required String type}) async {
     try {
@@ -65,13 +61,8 @@ class EmployeeService {
     }
   }
 
-  Future<Map<String, dynamic>> fetchFinances() async {
-    final response = await ApiClient.get(
-      Uri.parse('$baseUrl/employee/finances'),
-      headers: {'Accept': 'application/json'},
-    );
-    return ApiException.decode(response);
-  }
+  Future<Map<String, dynamic>> fetchFinances() =>
+      SavedCopy.read(Uri.parse('$baseUrl/employee/finances'));
 
   Future<Map<String, dynamic>> submitRequest(
     String endpoint,

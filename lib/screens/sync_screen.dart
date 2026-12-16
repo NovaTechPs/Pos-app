@@ -14,6 +14,10 @@ import '../services/api_config.dart';
 import '../services/pos_service.dart';
 import '../services/customer_service.dart';
 import '../services/shift_service.dart';
+import '../services/dashboard_service.dart';
+import '../services/report_center_service.dart';
+import '../services/sales_history_service.dart';
+import '../services/visit_service.dart';
 
 class SyncScreen extends StatefulWidget {
   const SyncScreen({super.key});
@@ -152,6 +156,17 @@ class _SyncScreenState extends State<SyncScreen> {
       } catch (_) {
         /* Selling offline does not need them. */
       }
+      // Pages shown without internet from their last copy; one the user may not open, or
+      // the server does not have, is skipped.
+      await Future.wait([
+        for (final page in <Future<Object?> Function()>[
+          () => DashboardService().fetchSummary(_branchId),
+          () => const ReportCenterService().index(),
+          () => VisitService().fetch(DateTime.now()),
+          () => SalesHistoryService().fetch(branchId: _branchId),
+        ])
+          page().then<void>((_) {}, onError: (Object _) {}),
+      ]);
       if (mounted && ApiClient.token == token) {
         setState(
           () => _preparationMessage =

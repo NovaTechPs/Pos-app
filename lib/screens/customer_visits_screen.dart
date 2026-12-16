@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../models/product_catalog.dart';
 import '../models/sale_data.dart';
 import '../services/customer_service.dart';
 import '../services/visit_service.dart';
+import '../widgets/saved_copy_notice.dart';
 import 'pos_shell.dart';
 import 'wholesale_receipt_screen.dart';
 
@@ -59,10 +61,21 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
     }
   }
 
+  /// The copy on this device follows a change the server saved. A list that was itself
+  /// a saved copy is left with its own date until it is read again.
+  void _keep() {
+    if (mounted && _service.savedPage == null) {
+      unawaited(_service.keep(_date, _visits));
+    }
+  }
+
   void _message(Object message) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$message')));
+      final text =
+          message is http.ClientException || message is TimeoutException
+          ? 'لا يوجد اتصال؛ لم يُحفظ التغيير. تعديل قائمة الزيارات يحتاج الإنترنت.'
+          : '$message';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
     }
   }
 
@@ -105,6 +118,7 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
     try {
       final visits = await _service.add(_date, chosen);
       if (mounted) setState(() => _visits = visits);
+      _keep();
     } catch (e) {
       _message(e);
     }
@@ -126,6 +140,7 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
         final index = _visits.indexWhere((row) => row['id'] == visit['id']);
         if (index >= 0) _visits[index] = saved;
       });
+      _keep();
     } catch (e) {
       _message(e);
     }
@@ -148,6 +163,7 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
       await _service.remove(SaleData.id(visit['id'])!);
       if (mounted) {
         setState(() => _visits.removeWhere((row) => row['id'] == visit['id']));
+        _keep();
       }
     } catch (e) {
       _message(e);
@@ -217,6 +233,7 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
                 children: [
+                  SavedCopyNotice(_service.savedPage),
                   _Progress(done: _done, total: _visits.length),
                   const SizedBox(height: 8),
                   if (_visits.isEmpty)

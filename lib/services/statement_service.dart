@@ -1,10 +1,9 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import '../models/invoice_reference.dart';
 import 'pdf_theme.dart';
 
-import 'api_client.dart';
+import 'saved_copy.dart';
 
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -14,18 +13,16 @@ import 'printer_routing_service.dart';
 import 'api_config.dart';
 
 class StatementService {
-  static Future<Map<String, dynamic>> fetchPartyStatement(int partyId) async {
-    final response = await ApiClient.get(
-      Uri.parse('${ApiConfig.baseUrl}/parties/$partyId/statement'),
-      headers: {'Accept': 'application/json'},
-    );
-    if (response.statusCode != 200) throw Exception('تعذر تحميل كشف الحساب');
-    return Map<String, dynamic>.from(jsonDecode(response.body));
-  }
+  static Future<Map<String, dynamic>> fetchPartyStatement(int partyId) =>
+      SavedCopy.read(
+        Uri.parse('${ApiConfig.baseUrl}/parties/$partyId/statement'),
+      );
 
+  /// [savedAt] dates a statement printed from the copy on this device.
   static Future<Uint8List> buildCustomerStatement({
     required Map<String, dynamic> customer,
     required List<dynamic> transactions,
+    DateTime? savedAt,
   }) async {
     final doc = pw.Document();
     final theme = await PdfTheme.load();
@@ -50,7 +47,9 @@ class StatementService {
                     ),
                   ),
                   pw.Text(
-                    'التاريخ: ${DateTime.now().toString().substring(0, 10)}',
+                    savedAt == null
+                        ? 'التاريخ: ${DateTime.now().toString().substring(0, 10)}'
+                        : 'نسخة محفوظة: ${savedAt.toString().substring(0, 16)}',
                   ),
                 ],
               ),
@@ -106,10 +105,12 @@ class StatementService {
   static Future<void> generateCustomerStatement({
     required Map<String, dynamic> customer,
     required List<dynamic> transactions,
+    DateTime? savedAt,
   }) async {
     final bytes = await buildCustomerStatement(
       customer: customer,
       transactions: transactions,
+      savedAt: savedAt,
     );
     await PrinterRoutingService.instance.printPdf(
       role: PrintRole.report,

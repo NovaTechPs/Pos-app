@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/employee_service.dart';
 import '../widgets/logout_button.dart';
+import '../widgets/saved_copy_notice.dart';
 import '../theme/app_theme.dart';
 import 'pos_screen.dart';
 import 'pos_shell.dart';
@@ -301,6 +302,7 @@ class _EmployeeScreenState extends State<EmployeeScreen>
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
         children: [
           if (_profileLoading) const LinearProgressIndicator(),
+          SavedCopyNotice(_profileData),
           if (_profileError != null)
             Card(
               child: Padding(

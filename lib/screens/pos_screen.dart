@@ -45,6 +45,7 @@ import '../services/printer_service.dart';
 import 'returns_screen.dart';
 import '../widgets/cash_return_dialog.dart';
 import '../services/pos_sounds.dart';
+import '../services/saved_copy.dart';
 import '../services/shift_service.dart';
 import '../services/statement_service.dart';
 import 'barcode_scan_screen.dart';
@@ -987,8 +988,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   Future<Map<String, dynamic>?> _postCashOperation(
     String endpoint,
     String resultKey,
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    String? customerName,
+  }) async {
     if (_isCheckingOut) return null;
     setState(() => _isCheckingOut = true);
     final service = CheckoutService(
@@ -1000,6 +1002,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         endpoint,
       ].join('|'),
       resultKey: resultKey,
+      // Kept on the device without internet and sent with the other documents.
+      offlineEndpoint: endpoint,
+      requireOfflineShift: false,
       send: (body) => ApiClient.post(
         Uri.parse('${ApiConfig.baseUrl}/$endpoint'),
         body: body,
@@ -1019,13 +1024,16 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       final result = await service.checkout(
         payload: {'branch_id': _branchId, ...payload},
         receiptItems: [],
+        customerName: customerName,
         cashierName: widget.user['name']?.toString() ?? 'كاشير',
       );
       if (!mounted) return null;
       _showMessage(
-        result['success'] == true
-            ? 'تم حفظ العملية بنجاح'
-            : result['message'].toString(),
+        result['success'] != true
+            ? result['message'].toString()
+            : result['queued'] == true
+            ? 'حُفظت العملية على هذا الجهاز وستُرسل إلى الخادم عند عودة الاتصال.'
+            : 'تم حفظ العملية بنجاح',
         isError: result['success'] != true,
       );
       if (result['success'] == true) {
@@ -1092,7 +1100,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       'amount': entry.amount,
       'notes': entry.notes,
       'customer_id': customerId,
-    });
+    }, customerName: customer?['name']?.toString());
     if (result == null || !mounted) return;
     await _printQuickReceipt(
       result,
@@ -3552,6 +3560,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       _showMessage('اختر عميلاً لعرض كشف الحساب.');
       return;
     }
+    if (_selectedCustomerId! < 0) {
+      _showMessage('هذا زبون جديد لم يُرحّل بعد؛ كشف حسابه يتوفر بعد الترحيل.');
+      return;
+    }
     try {
       final statement = await StatementService.fetchPartyStatement(
         _selectedCustomerId!,
@@ -3559,6 +3571,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       await StatementService.generateCustomerStatement(
         customer: Map<String, dynamic>.from(statement['party']),
         transactions: statement['transactions'] as List? ?? [],
+        savedAt: SavedCopy.savedAt(statement),
       );
     } catch (error) {
       if (mounted) _showMessage('تعذر عرض كشف الحساب: $error', isError: true);

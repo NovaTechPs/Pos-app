@@ -72,7 +72,8 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
 
   static String documentType(Map<String, dynamic> record) =>
       switch (record['endpoint']) {
-        'wholesale/receipts' => 'سند قبض',
+        'wholesale/receipts' || 'vouchers/receipts' => 'سند قبض',
+        'expenses' => 'مصروف',
         'wholesale/orders' => 'فاتورة جملة',
         'vouchers/payments' =>
           (record['payload'] as Map?)?['supplier_id'] != null

@@ -1,6 +1,7 @@
 import 'api_client.dart';
 import 'api_config.dart';
 import 'api_exception.dart';
+import 'saved_copy.dart';
 
 /// The sales rep's daily customer list: customers to visit, each checked off
 /// with what came of the visit (a sale, a collection only, or an order) and a note.
@@ -19,11 +20,22 @@ class VisitService {
       '${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
 
+  /// The last list read, when it was the copy on this device; null when the server answered.
+  Map<String, dynamic>? savedPage;
+
+  static Uri _day(DateTime date) =>
+      Uri.parse('$baseUrl/customer-visits')
+          .replace(queryParameters: {'date': dateKey(date)});
+
   Future<List<Map<String, dynamic>>> fetch(DateTime date) async {
-    final uri = Uri.parse('$baseUrl/customer-visits')
-        .replace(queryParameters: {'date': dateKey(date)});
-    return _visits(ApiException.decode(await ApiClient.get(uri)));
+    final page = await SavedCopy.read(_day(date));
+    savedPage = SavedCopy.savedAt(page) == null ? null : page;
+    return _visits(page);
   }
+
+  /// Keeps the day's list as it is now on the device, after a change saved on the server.
+  Future<void> keep(DateTime date, List<Map<String, dynamic>> visits) =>
+      SavedCopy.keep(_day(date), {'visits': visits});
 
   Future<List<Map<String, dynamic>>> add(
     DateTime date,

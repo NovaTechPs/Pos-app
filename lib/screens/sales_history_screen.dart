@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/sale_data.dart';
 import '../services/sales_history_service.dart';
 import '../services/printer_service.dart';
+import '../widgets/saved_copy_notice.dart';
 
 class SalesHistoryScreen extends StatefulWidget {
   const SalesHistoryScreen({super.key, required this.user});
@@ -22,6 +23,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   String? _error;
   DateTimeRange? _period;
   List<dynamic> _orders = [];
+  Map<String, dynamic>? _history;
   int _page = 1;
   int _lastPage = 1;
   int _request = 0;
@@ -57,6 +59,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
       if (!mounted || request != _request) return;
       setState(() {
         _orders = data['data'];
+        _history = data;
         _lastPage = SaleData.id(data['last_page']) ?? 1;
         _loading = false;
       });
@@ -239,6 +242,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
             ],
           ),
         ),
+        if (!_loading && _error == null) SavedCopyNotice(_history),
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())

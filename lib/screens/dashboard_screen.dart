@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../services/dashboard_service.dart';
+import '../services/saved_copy.dart';
 import '../widgets/logout_button.dart';
+import '../widgets/saved_copy_notice.dart';
 import '../theme/app_theme.dart';
 import 'pos_screen.dart';
 import 'pos_shell.dart';
@@ -83,7 +85,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _summary = summary;
         _isLoading = false;
-        _updatedAt = DateTime.now();
+        _updatedAt = SavedCopy.savedAt(summary) ?? DateTime.now();
       });
     } catch (error) {
       if (mounted) {
@@ -269,6 +271,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ];
                   return ListView(
                     children: [
+                      SavedCopyNotice(_summary),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 16),
                         child: Wrap(

@@ -8,8 +8,10 @@ import '../services/note_edit_service.dart';
 import '../services/purchase_service.dart';
 import '../services/report_center_service.dart';
 import '../services/sales_invoice_service.dart';
+import '../services/saved_copy.dart';
 import '../services/voucher_edit_service.dart';
 import '../widgets/note_edit_dialog.dart';
+import '../widgets/saved_copy_notice.dart';
 import '../widgets/statement_document_dialog.dart';
 import '../widgets/voucher_edit_dialog.dart';
 import 'purchase_screen.dart';
@@ -73,7 +75,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     if (_openingDocument) return;
     final source = int.tryParse('${document['source_order']}') ?? 0;
     final id = int.tryParse('${document['source_id']}') ?? 0;
-    if (source == 5 || source == 8) {
+    // A voucher in a saved copy cannot be changed without the server: it opens read-only.
+    if ((source == 5 || source == 8) && SavedCopy.savedAt(_result) == null) {
       final saved = source == 5
           ? await showVoucherEditor(context, id, service: widget.vouchers)
           : await showNoteEditor(context, id, service: widget.notes);
@@ -808,6 +811,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           'الفترة: من ${result['from']} إلى ${result['to']} | الفرع: ${result['branch_name'] ?? 'كل الفروع'}',
           style: const TextStyle(color: Colors.black54),
         ),
+        SavedCopyNotice(result),
         if (_loading) const LinearProgressIndicator(),
         if (summary.isNotEmpty) ...[
           const SizedBox(height: 8),
