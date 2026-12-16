@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../services/invoice_pin.dart';
+import 'invoice_status_screen.dart';
 
 import '../services/api_client.dart';
 import '../widgets/work_offline_toggle.dart';
@@ -412,10 +413,14 @@ class _SyncScreenState extends State<SyncScreen> {
                               : Icons.cloud_upload_outlined,
                         ),
                         title: Text(
-                          '${record['order']?['invoice_number'] ?? record['payload']['operation_uuid']}',
+                          // A change without lines (a visit, attendance…) is named by its kind.
+                          record['items'] is List
+                              ? '${record['order']?['invoice_number'] ?? record['payload']['operation_uuid']}'
+                              : '${offlineDocumentType(record)} ${record['customer_name'] ?? ''}'
+                                    .trim(),
                         ),
                         subtitle: Text(
-                          '$status\n${record['created_at']} · ${record['payload']['total_amount']} ${record['message'] ?? ''}',
+                          '$status\n${record['created_at']} · ${record['payload']['total_amount'] ?? record['payload']['amount'] ?? ''} ${record['message'] ?? ''}',
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -439,11 +444,12 @@ class _SyncScreenState extends State<SyncScreen> {
                                 icon: const Icon(Icons.fact_check_outlined),
                                 tooltip: 'التحقق اليدوي',
                               ),
-                            IconButton(
-                              onPressed: () => _print(record),
-                              icon: const Icon(Icons.print_outlined),
-                              tooltip: 'طباعة الفاتورة',
-                            ),
+                            if (record['items'] is List)
+                              IconButton(
+                                onPressed: () => _print(record),
+                                icon: const Icon(Icons.print_outlined),
+                                tooltip: 'طباعة الفاتورة',
+                              ),
                           ],
                         ),
                       ),

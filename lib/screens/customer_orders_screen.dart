@@ -59,7 +59,8 @@ Widget _statusChip(Map<String, dynamic> order) {
       borderRadius: BorderRadius.circular(999),
     ),
     child: Text(
-      '${order['status_label'] ?? order['status']}',
+      '${order['status_label'] ?? order['status']}'
+      '${order['offline_pending'] == true ? ' · لم تُرحّل' : ''}',
       style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w800),
     ),
   );
@@ -227,9 +228,13 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
       if (sure != true) return;
     }
     try {
-      await _service.setStatus(SaleData.id(order['id'])!, status);
+      final saved = await _service.setStatus(order, status);
       _message(
-        status == 'cancelled' ? 'تم إلغاء الطلبية.' : 'تم تحديث حالة الطلبية.',
+        saved['offline_pending'] == true
+            ? 'حُفظت حالة الطلبية على هذا الجهاز وستُرسل عند عودة الاتصال.'
+            : status == 'cancelled'
+            ? 'تم إلغاء الطلبية.'
+            : 'تم تحديث حالة الطلبية.',
       );
     } catch (error) {
       _message('$error', error: true);

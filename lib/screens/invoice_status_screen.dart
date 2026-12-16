@@ -13,6 +13,10 @@ class InvoiceStatusScreen extends StatefulWidget {
   State<InvoiceStatusScreen> createState() => _InvoiceStatusScreenState();
 }
 
+/// What a kept operation is called in the lists.
+String offlineDocumentType(Map<String, dynamic> record) =>
+    _InvoiceStatusScreenState.documentType(record);
+
 class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
   List<Map<String, dynamic>> _records = [];
   bool _loading = true;
@@ -74,6 +78,21 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
       switch (record['endpoint']) {
         'wholesale/receipts' || 'vouchers/receipts' => 'سند قبض',
         'expenses' => 'مصروف',
+        'customer-visits/record' => 'زيارة زبون',
+        'employee/attendance/clock' =>
+          (record['payload'] as Map?)?['type'] == 'check_out'
+              ? 'تسجيل انصراف'
+              : 'تسجيل حضور',
+        'employee/advances' => 'طلب سلفة',
+        'employee/leaves' => 'طلب إجازة',
+        final String path
+            when path.startsWith('pos/customer-orders/') &&
+                path.endsWith('/status') =>
+          'حالة طلبية',
+        final String path
+            when path.startsWith('pos/sales-invoices/') &&
+                path.endsWith('/receipts') =>
+          'سند قبض على فاتورة',
         'wholesale/orders' => 'فاتورة جملة',
         'vouchers/payments' =>
           (record['payload'] as Map?)?['supplier_id'] != null
@@ -92,7 +111,10 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
     if (record['status'] != 'confirmed') return null;
     final order = record['order'];
     if (order is! Map) return null;
-    final number = order['voucher_number'] ?? order['invoice_number'];
+    final number =
+        order['voucher_number'] ??
+        order['invoice_number'] ??
+        order['reference'];
     return number == null ? null : '$number';
   }
 
@@ -119,6 +141,17 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
     final payload = record['payload'] is Map
         ? record['payload'] as Map
         : const {};
+    // A change to a visit, an order or attendance has no amount of its own; a receipt on an
+    // invoice shows its own amount, not the invoice's.
+    final path = '${record['endpoint']}';
+    if (path.startsWith('customer-visits/') ||
+        path.startsWith('employee/attendance') ||
+        (path.startsWith('pos/customer-orders/') && path.endsWith('/status'))) {
+      return '';
+    }
+    if (path.endsWith('/receipts') && payload['amount'] != null) {
+      return (num.tryParse('${payload['amount']}') ?? 0).toStringAsFixed(2);
+    }
     final value = num.tryParse(
       '${order['total'] ?? order['amount'] ?? payload['total_amount'] ?? payload['amount'] ?? ''}',
     );
@@ -201,7 +234,7 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
                 ? Center(
                     child: Text(
                       _records.isEmpty
-                          ? 'لا توجد فواتير محفوظة على هذا الجهاز دون إنترنت.'
+                          ? 'لا توجد عمليات محفوظة على هذا الجهاز دون إنترنت.'
                           : 'لا توجد فواتير بهذه الحالة.',
                     ),
                   )

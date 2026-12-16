@@ -8,6 +8,11 @@ import 'api_config.dart';
 import 'api_exception.dart';
 import 'offline_store.dart';
 
+/// The server cannot be reached and this device has no copy of the page.
+class SavedCopyMissing extends ApiException {
+  const SavedCopyMissing(super.message);
+}
+
 /// Pages that are only read (reports, statistics, statements, visits): each one opened online
 /// is kept on the device, and shown again with its date when the server cannot be reached.
 class SavedCopy {
@@ -86,7 +91,7 @@ class SavedCopy {
         };
       }
     }
-    throw const ApiException(
+    throw const SavedCopyMissing(
       'تعذر الوصول إلى الخادم، ولا توجد نسخة محفوظة من هذه الصفحة على هذا الجهاز. تُحفظ الصفحة عند فتحها أثناء الاتصال.',
     );
   }

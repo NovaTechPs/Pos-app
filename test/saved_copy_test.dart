@@ -176,10 +176,9 @@ void main() {
     final saved = await visits.fetch(day);
     expect(saved.single['outcome'], 'sale');
     expect(visits.savedPage, isNotNull);
-    await expectLater(
-      visits.fetch(DateTime(2026, 12, 16)),
-      throwsA(isA<ApiException>()),
-    );
+    expect(visits.dayMissing, isFalse);
+    expect(await visits.fetch(DateTime(2026, 12, 16)), isEmpty);
+    expect(visits.dayMissing, isTrue);
   });
 
   testWidgets('the dashboard shows its last copy with a notice', (

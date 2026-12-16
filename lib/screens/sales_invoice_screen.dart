@@ -1054,19 +1054,19 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
     // An edited invoice is saved first; its new receipt is then added to it.
     final saved = await _save(keepOpen: true);
     if (saved == null || !mounted) return;
-    await _settle(SaleData.id(saved['id'])!, receipt, startNew: true);
+    await _settle(saved, receipt, startNew: true);
   }
 
   /// Adds or changes a receipt voucher on a saved invoice.
   Future<void> _settle(
-    int orderId,
+    Map<String, dynamic> saved,
     _Receipt receipt, {
     bool startNew = false,
   }) async {
     setState(() => _saving = true);
     try {
       final invoice = await _invoices.settle(
-        orderId,
+        saved,
         amount: receipt.amount,
         method: receipt.method,
         notes: receipt.notes,
@@ -1079,7 +1079,9 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
         _show(invoice);
       }
       _message(
-        receipt.paymentId != null
+        invoice['offline_pending'] == true
+            ? 'حُفظ سند القبض على هذا الجهاز وسيُرسل ويُربط بالفاتورة عند عودة الاتصال.'
+            : receipt.paymentId != null
             ? 'تم تعديل سند القبض المرتبط بالفاتورة.'
             : 'تم حفظ سند القبض وربطه بفاتورة المبيعات.',
       );
@@ -1120,7 +1122,7 @@ class _SalesInvoiceScreenState extends State<SalesInvoiceScreen> {
       ),
     );
     if (receipt == null || !mounted) return;
-    await _settle(id, receipt);
+    await _settle(invoice, receipt);
   }
 
   /// Saves the invoice; returns it when saved on the server. [keepOpen] leaves the
@@ -2817,19 +2819,28 @@ class _ReceiptDialogState extends State<_ReceiptDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (widget.receipts.isNotEmpty) ...[
-              for (final receipt in widget.receipts)
+              for (final (index, receipt) in widget.receipts.indexed)
                 Card(
                   margin: const EdgeInsets.only(bottom: 6),
-                  color: SaleData.id(receipt['id']) == _paymentId
+                  color:
+                      _paymentId != null &&
+                          SaleData.id(receipt['id']) == _paymentId
                       ? _Wp.warningSoft
                       : null,
                   child: ListTile(
-                    key: ValueKey('sales-receipt-${receipt['id']}'),
+                    key: ValueKey(
+                      'sales-receipt-${receipt['id'] ?? 'pending-$index'}',
+                    ),
                     dense: true,
-                    onTap: () => _pick(receipt),
+                    // One not sent yet has no number to change it by.
+                    onTap: receipt['offline_pending'] == true
+                        ? null
+                        : () => _pick(receipt),
                     leading: const Icon(Icons.receipt_outlined),
                     title: Text(
-                      'تعديل سند القبض ${receipt['voucher_number'] ?? ''}',
+                      receipt['offline_pending'] == true
+                          ? 'سند قبض بانتظار الترحيل'
+                          : 'تعديل سند القبض ${receipt['voucher_number'] ?? ''}',
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                     subtitle: Text(

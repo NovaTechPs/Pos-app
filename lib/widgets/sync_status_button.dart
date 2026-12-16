@@ -64,7 +64,7 @@ class _SyncStatusButtonState extends State<SyncStatusButton> {
                 tooltip: snapshot.hasError
                     ? 'تعذر قراءة العمليات المحلية — افتح المزامنة'
                     : SyncService.currentError ??
-                          'المزامنة · $pending فاتورة تحتاج متابعة${ApiClient.workOffline.value
+                          'المزامنة · $pending عملية تحتاج متابعة${ApiClient.workOffline.value
                               ? ' · العمل بدون إنترنت'
                               : offline
                               ? ' · دون اتصال'

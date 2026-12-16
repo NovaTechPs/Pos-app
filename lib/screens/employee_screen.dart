@@ -235,7 +235,13 @@ class _EmployeeScreenState extends State<EmployeeScreen>
         setState(
           () => _profileData = {
             ...fresh,
-            'today_attendance': result['attendance'],
+            // Kept on this device: only the new time is known.
+            'today_attendance': result['queued'] == true
+                ? {
+                    ...?attendance,
+                    ...result['attendance'] as Map,
+                  }.cast<String, dynamic>()
+                : result['attendance'],
           },
         );
       }

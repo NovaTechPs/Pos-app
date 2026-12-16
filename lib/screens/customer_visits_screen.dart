@@ -64,7 +64,10 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
   /// The copy on this device follows a change the server saved. A list that was itself
   /// a saved copy is left with its own date until it is read again.
   void _keep() {
-    if (mounted && _service.savedPage == null) {
+    if (mounted &&
+        _service.savedPage == null &&
+        !_service.dayMissing &&
+        !_visits.any((visit) => visit['offline_pending'] == true)) {
       unawaited(_service.keep(_date, _visits));
     }
   }
@@ -73,7 +76,7 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
     if (mounted) {
       final text =
           message is http.ClientException || message is TimeoutException
-          ? 'لا يوجد اتصال؛ لم يُحفظ التغيير. تعديل قائمة الزيارات يحتاج الإنترنت.'
+          ? 'لا يوجد اتصال؛ لم يُحفظ التغيير. حذف زبون من القائمة يحتاج الإنترنت.'
           : '$message';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
     }
@@ -116,7 +119,11 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
     );
     if (chosen == null || chosen.isEmpty) return;
     try {
-      final visits = await _service.add(_date, chosen);
+      final visits = await _service.addCustomers(_date, [
+        for (final row in parties)
+          if (chosen.contains(SaleData.id(row['id'])))
+            Map<String, dynamic>.from(row as Map),
+      ]);
       if (mounted) setState(() => _visits = visits);
       _keep();
     } catch (e) {
@@ -130,14 +137,15 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
     String? notes,
   }) async {
     try {
-      final saved = await _service.update(
-        SaleData.id(visit['id'])!,
+      final saved = await _service.record(
+        _date,
+        visit,
         outcome: outcome,
         notes: notes ?? '${visit['notes'] ?? ''}',
       );
       if (!mounted) return;
       setState(() {
-        final index = _visits.indexWhere((row) => row['id'] == visit['id']);
+        final index = _visits.indexWhere((row) => identical(row, visit));
         if (index >= 0) _visits[index] = saved;
       });
       _keep();
@@ -234,6 +242,14 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
                 children: [
                   SavedCopyNotice(_service.savedPage),
+                  if (_service.dayMissing)
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Text(
+                        'تعذر الوصول إلى الخادم، وقائمة هذا اليوم غير محفوظة على الجهاز؛ يظهر هنا ما أضفته من هذا الجهاز فقط.',
+                        key: Key('visits-day-missing'),
+                      ),
+                    ),
                   _Progress(done: _done, total: _visits.length),
                   const SizedBox(height: 8),
                   if (_visits.isEmpty)
@@ -246,7 +262,9 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
                     ),
                   for (final visit in _visits)
                     _VisitCard(
-                      key: ValueKey('visit-${visit['id']}'),
+                      key: ValueKey(
+                        'visit-${visit['id'] ?? 'customer-${(visit['customer'] as Map?)?['id']}'}',
+                      ),
                       visit: visit,
                       onOutcome: (outcome) => _record(
                         visit,
@@ -254,7 +272,10 @@ class _CustomerVisitsScreenState extends State<CustomerVisitsScreen> {
                         outcome: visit['outcome'] == outcome ? null : outcome,
                       ),
                       onNote: () => _editNote(visit),
-                      onRemove: visit['outcome'] == null
+                      onRemove:
+                          visit['outcome'] == null &&
+                              visit['offline_pending'] != true &&
+                              visit['id'] != null
                           ? () => _remove(visit)
                           : null,
                       onReceipt: () => _openReceipt(visit),
@@ -360,6 +381,14 @@ class _VisitCard extends StatelessWidget {
                         ].join(' · '),
                         style: TextStyle(color: Colors.grey.shade700),
                       ),
+                      if (visit['offline_pending'] == true)
+                        Text(
+                          'محفوظة على الجهاز — بانتظار الترحيل',
+                          style: TextStyle(
+                            color: Colors.orange.shade900,
+                            fontSize: 12,
+                          ),
+                        ),
                     ],
                   ),
                 ),

@@ -146,7 +146,7 @@ class SyncService {
           // the server keeps one result per operation ID and replays it.
           if (check.statusCode != 404) {
             final message =
-                'توجد فاتورة لم يتأكد حفظها على الخادم بعد؛ ستُعاد محاولة التحقق منها تلقائياً.';
+                'توجد عملية لم يتأكد حفظها على الخادم بعد؛ ستُعاد محاولة التحقق منها تلقائياً.';
             await store.saveOperation({...record, 'message': message});
             lastError.value = message;
             continue;
@@ -248,10 +248,14 @@ class SyncService {
               continue;
             }
           }
-          // A close for a shift the server already closed changes nothing:
-          // it must not hold back the documents behind it.
+          // A close for a shift the server already closed, or a check-in for
+          // someone already in, changes nothing: it must not hold back the
+          // documents behind it.
           final settledShift =
-              record['endpoint'] == 'shifts/close' &&
+              const {
+                'shifts/close',
+                'employee/attendance/clock',
+              }.contains(record['endpoint']) &&
               response.statusCode == 409;
           final rejected =
               settledShift ||
@@ -545,6 +549,55 @@ class SyncService {
     }
     return added;
   }
+
+  /// Keeps a change that is not a document of its own (see [OfflineAction]).
+  static Future<void> enqueueAction({
+    required OfflineStore store,
+    required String operationUuid,
+    required String endpoint,
+    required String resultKey,
+    required Map<String, dynamic> payload,
+    required Map<String, dynamic> order,
+    String? customerName,
+    String status = 'queued',
+  }) async {
+    await store.saveOperation({
+      'status': status,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'payload': {...payload, 'operation_uuid': operationUuid},
+      'order': {...order, 'offline_pending': true},
+      'endpoint': endpoint,
+      'result_key': resultKey,
+      'requires_shift': false,
+      'offline_shift_id': null,
+      'customer_name': ?customerName,
+    });
+    revision.value++;
+  }
+
+  /// The operations still to be sent, oldest first.
+  static Future<List<Map<String, dynamic>>> unsent() async =>
+      _oldestFirst((record) => _unsent.contains(record['status']));
+
+  /// The operations a page read from the server at [readAt] does not show yet: those still to
+  /// be sent and, for a saved copy, those sent after it was saved. [readAt] is null for an
+  /// answer that has just come from the server.
+  static Future<List<Map<String, dynamic>>> missingFrom(
+    DateTime? readAt,
+  ) async => _oldestFirst((record) {
+    if (_unsent.contains(record['status'])) return true;
+    final made = DateTime.tryParse('${record['created_at']}');
+    return record['status'] == 'confirmed' &&
+        readAt != null &&
+        made != null &&
+        made.isAfter(readAt);
+  });
+
+  static Future<List<Map<String, dynamic>>> _oldestFirst(
+    bool Function(Map<String, dynamic> record) test,
+  ) async =>
+      (await records()).where(test).toList()
+        ..sort((a, b) => '${a['created_at']}'.compareTo('${b['created_at']}'));
 
   static const _shiftEndpoints = {'shifts/open', 'shifts/close'};
 
