@@ -304,6 +304,14 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// The next invoice starts for a walk-in customer, whether or not the walk-in prices can be
+  /// loaded now: without them the prices on screen, which are the same branch's, stay.
+  void _startForWalkIn() {
+    if (_selectedCustomerId == null) return;
+    setState(() => _selectedCustomerId = null);
+    unawaited(_reloadProductsForCustomer(null));
+  }
+
   Future<void> _applyCustomer(int? customerId) async {
     if (_isRepricing || _isCheckingOut) return;
     setState(() => _isRepricing = true);
@@ -351,7 +359,10 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         _showMessage('تم تحديث أسعار السلة حسب العميل المختار.');
       }
     } catch (error) {
-      if (mounted) _showMessage('تعذر تغيير العميل: $error', isError: true);
+      // Already a walk-in invoice (see [_startForWalkIn]): nothing failed to change.
+      if (mounted && (customerId != null || _selectedCustomerId != null)) {
+        _showMessage('تعذر تغيير العميل: $error', isError: true);
+      }
     } finally {
       if (mounted) setState(() => _isRepricing = false);
       _restoreBarcodeFocus();
@@ -1574,6 +1585,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
             .toList(),
       };
       setState(() => _isCheckingOut = true);
+      var held = false;
       try {
         await store.saveLocalHeld(_branchId, id, order);
         if (!mounted) return;
@@ -1588,6 +1600,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           _deliveryDetails = null;
           _discountValid = true;
         });
+        held = true;
         _showMessage('تم تعليق الفاتورة محلياً على هذا الجهاز.');
       } catch (_) {
         if (mounted) {
@@ -1595,6 +1608,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         }
       } finally {
         if (mounted) setState(() => _isCheckingOut = false);
+        if (mounted && held) _startForWalkIn();
         _restoreBarcodeFocus();
       }
       return;
@@ -1602,6 +1616,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     final serverItems = _serverItems();
     if (serverItems == null) return;
     setState(() => _isCheckingOut = true);
+    var held = false;
     try {
       final result = await _heldService.checkout(
         payload: {
@@ -1623,6 +1638,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       );
       if (!mounted) return;
       if (result['success'] == true) {
+        held = true;
         setState(() {
           _cart.clear();
           _invoiceNotes = '';
@@ -1656,6 +1672,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       );
     } finally {
       if (mounted) setState(() => _isCheckingOut = false);
+      if (mounted && held) _startForWalkIn();
       _restoreBarcodeFocus();
     }
   }
@@ -1807,6 +1824,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           _activeHeldOrderId = SaleData.id(record['held_order_id']);
         }
       });
+      if (saved) _startForWalkIn();
       _showMessage(
         saved ? 'تم تأكيد حفظ المعلقة.' : 'استُعيدت السلة للمراجعة.',
       );
@@ -2054,6 +2072,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     );
     if (confirmed != true || !mounted) return;
     setState(() => _isCheckingOut = true);
+    var quoted = false;
     try {
       final result = await _quoteService.checkout(
         payload: {
@@ -2138,6 +2157,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                   '${reference.isEmpty ? '' : ' $reference'}'
                   ' للزبون ${customer['name']}. تجدها في «الطلبيات».',
       );
+      quoted = true;
       if (mounted) unawaited(_offerQuoteShare(quoteOrder, quoteItems));
     } catch (error) {
       if (mounted) {
@@ -2145,6 +2165,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       }
     } finally {
       if (mounted) setState(() => _isCheckingOut = false);
+      if (mounted && quoted) _startForWalkIn();
       _restoreBarcodeFocus();
     }
   }
@@ -2369,6 +2390,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         _deliveryFee = 0;
         _deliveryDetails = null;
         _discountValid = true;
+        if (saved) _selectedCustomerId = null;
         if (!saved) {
           _cart.addAll(
             (record['items'] as List).map(
@@ -3495,10 +3517,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           '${result['local_save_failed'] == true ? '؛ تعذر حفظ النسخة المحلية' : ''}',
         );
         setState(() => _isCheckingOut = false);
-        // The next invoice starts for a walk-in customer, with walk-in prices.
-        if (_selectedCustomerId != null) {
-          unawaited(_reloadProductsForCustomer(null));
-        }
+        _startForWalkIn();
         _barcodeFocusNode.requestFocus();
         // A new invoice uses the loaded catalog; explicit refresh/customer changes reload prices.
         // Queue a snapshot so printer dialogs cannot lock the next invoice or print a later sale.

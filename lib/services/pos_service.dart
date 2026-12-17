@@ -279,9 +279,7 @@ class PosService {
     if (customerId != null) query['customer_id'] = '$customerId';
     final uri = Uri.parse('$baseUrl/pos/products')
         .replace(queryParameters: query);
-    if ((preferCache || ApiClient.offline.value) &&
-        customerId != null &&
-        pricingBranchId != null) {
+    if ((preferCache || ApiClient.offline.value) && pricingBranchId != null) {
       final store = ApiClient.offlineStore;
       final exact = await store?.cached(uri);
       if (exact == null) {

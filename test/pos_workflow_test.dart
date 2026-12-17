@@ -1885,6 +1885,80 @@ void main() {
     },
   );
 
+  for (final preparedAs in ['walk-in', 'customer']) {
+    for (final action in ['sale', 'hold']) {
+      testDesktopWidgets(
+        'without internet the next invoice starts without the customer after a $action (catalog loaded for a $preparedAs)',
+        (tester) async {
+          tester.view.physicalSize = const Size(1280, 900);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(() => ApiClient.offline.value = false);
+          await ApiClient.saveSession(
+            token: 'cached-token',
+            session: {'user': user},
+          );
+          mockServer(
+            lineContract: true,
+            // The walk-in catalog could not be downloaded before the connection was lost.
+            beforeProducts: (request) async {
+              if (preparedAs == 'customer' &&
+                  !request.url.queryParameters.containsKey('customer_id')) {
+                throw http.ClientException('offline');
+              }
+            },
+          );
+          if (preparedAs == 'customer') {
+            await ApiClient.offlineStore!.saveDraft(1, {
+              'items': const [],
+              'customer_id': 5,
+              'saved_at': DateTime.now().toUtc().toIso8601String(),
+            });
+          }
+          await tester.pumpWidget(
+            const MaterialApp(home: PosScreen(user: user)),
+          );
+          await tester.pumpAndSettle();
+          PosWorkspace workspace() =>
+              tester.widget<PosWorkspace>(find.byType(PosWorkspace));
+          ApiClient.client = MockClient(
+            (_) async => throw http.ClientException('offline'),
+          );
+          ApiClient.offline.value = true;
+          if (preparedAs == 'walk-in') {
+            workspace().onCustomer(5);
+            await tester.pumpAndSettle();
+          }
+          expect(workspace().customerId, 5);
+          await tester.enterText(
+            find.byKey(const Key('pos-barcode-input')),
+            '00123',
+          );
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+          await tester.pumpAndSettle();
+          expect(workspace().cart, hasLength(1));
+
+          if (action == 'sale') {
+            workspace().onCheckout();
+            await tester.pumpAndSettle();
+            await tester.tap(find.byKey(const Key('pos-customer-paid-save')));
+          } else {
+            workspace().onHold();
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('تعليق الفاتورة'));
+          }
+          await tester.pumpAndSettle();
+          expect(workspace().cart, isEmpty);
+          expect(workspace().customerId, isNull);
+          expect(find.textContaining('تعذر تغيير العميل'), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpAndSettle();
+        },
+      );
+    }
+  }
+
   testDesktopWidgets(
     'reconnection automatically sends an unsent offline invoice only once',
     (tester) async {
