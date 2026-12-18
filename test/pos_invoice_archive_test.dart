@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:waslapos_app/models/sale_data.dart';
 import 'package:waslapos_app/services/api_client.dart';
 import 'package:waslapos_app/services/api_exception.dart';
 import 'package:waslapos_app/services/pos_service.dart';
@@ -119,7 +120,15 @@ void main() {
         'operation_uuid': 'op-1',
         'customer_id': 7,
       },
-      'order': {'id': 'local:op-1', 'invoice_number': 'OFF-1'},
+      // As SyncService.enqueue keeps it: the lines sent to the server, without name or cost.
+      'order': {
+        'id': 'local:op-1',
+        'invoice_number': 'OFF-1',
+        'offline_pending': true,
+        'items': [
+          {'product_id': 5, 'quantity': 2, 'price': 2.5, 'is_gift': false},
+        ],
+      },
       'items': [
         {
           'product_id': 5,
@@ -127,6 +136,7 @@ void main() {
           'price': 3,
           'discount': .5,
           'quantity': 2,
+          'cost_price': '1.75',
         },
       ],
     });
@@ -143,8 +153,15 @@ void main() {
         'quantity': 2,
         'unit_price': 2.5,
         'is_gift': false,
+        'cost_price': '1.75',
+        'offer_quantity': null,
+        'offer_price': null,
       },
     ]);
+    // What the POS opens it into, and what the cost window reads.
+    final line = SaleData.heldLines(local).single;
+    expect(line['name'], 'شاي');
+    expect(SaleData.number(line['cost_price']), 1.75);
     expect((await open(current: local))['id'], 12);
   });
 

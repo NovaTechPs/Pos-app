@@ -156,8 +156,15 @@ class PosService {
       return null;
     }
     final order = Map<String, dynamic>.from(record['order'] as Map? ?? {});
-    if (order['items'] is! List || (order['items'] as List).isEmpty) {
-      final lines = record['items'];
+    final lines = record['items'];
+    // An unsent sale's order holds only what is sent to the server (no name or cost);
+    // the cart lines kept with it have both. A synced sale has the server's own lines.
+    final unsent =
+        order['offline_pending'] == true ||
+        '${order['id']}'.startsWith('local:');
+    if (order['items'] is! List ||
+        (order['items'] as List).isEmpty ||
+        (unsent && lines is List && lines.isNotEmpty)) {
       if (lines is! List || lines.isEmpty) return null;
       order['items'] = [
         for (final line in lines)
@@ -171,6 +178,9 @@ class PosService {
                   (_number(line['price']) ?? 0) -
                   (_number(line['discount']) ?? 0),
               'is_gift': line['gift'] == true,
+              'cost_price': line['cost_price'],
+              'offer_quantity': line['offer_quantity'],
+              'offer_price': line['offer_price'],
             },
       ];
     }
