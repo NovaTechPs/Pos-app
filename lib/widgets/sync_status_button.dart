@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../services/api_client.dart';
 import '../services/sync_service.dart';
 
+/// Shown above every screen: green when every operation reached the server, red while any
+/// is still on this device (waiting, unconfirmed or refused) or the ledger cannot be read.
 class SyncStatusButton extends StatefulWidget {
   const SyncStatusButton({
     super.key,
@@ -11,6 +13,9 @@ class SyncStatusButton extends StatefulWidget {
   });
   final VoidCallback onPressed;
   final Future<List<Map<String, dynamic>>> Function() loadRecords;
+
+  static const syncedColor = Color(0xFF16A34A);
+  static const unsyncedColor = Color(0xFFDC2626);
 
   @override
   State<SyncStatusButton> createState() => _SyncStatusButtonState();
@@ -58,36 +63,55 @@ class _SyncStatusButtonState extends State<SyncStatusButton> {
                     )
                     .length ??
                 0;
+            final error = SyncService.currentError;
+            // Unknown until the ledger is read: neither colour, so green never shows by mistake.
+            final known = snapshot.hasData || snapshot.hasError;
+            final unsynced = pending > 0 || snapshot.hasError || error != null;
+            final color = !known
+                ? null
+                : unsynced
+                ? SyncStatusButton.unsyncedColor
+                : SyncStatusButton.syncedColor;
             return ValueListenableBuilder<bool>(
               valueListenable: ApiClient.offline,
-              builder: (_, offline, _) => IconButton(
-                tooltip: snapshot.hasError
+              builder: (_, offline, _) {
+                final connection = ApiClient.workOffline.value
+                    ? ' · العمل بدون إنترنت'
+                    : offline
+                    ? ' · دون اتصال'
+                    : '';
+                final status = snapshot.hasError
                     ? 'تعذر قراءة العمليات المحلية — افتح المزامنة'
-                    : SyncService.currentError ??
-                          'المزامنة · $pending عملية تحتاج متابعة${ApiClient.workOffline.value
-                              ? ' · العمل بدون إنترنت'
-                              : offline
-                              ? ' · دون اتصال'
-                              : ''}',
-                onPressed: widget.onPressed,
-                icon: Badge(
-                  isLabelVisible: pending > 0 || snapshot.hasError,
-                  label: Text(snapshot.hasError ? '!' : '$pending'),
-                  child: Icon(
-                    SyncService.currentError != null
-                        ? Icons.sync_problem
-                        : ApiClient.workOffline.value
-                        ? Icons.wifi_off
-                        : offline
-                        ? Icons.cloud_off_outlined
-                        : Icons.cloud_sync_outlined,
-                    color: SyncService.currentError == null
-                        ? null
-                        : Theme.of(context).colorScheme.error,
-                    size: 20,
+                    : !known
+                    ? 'جارٍ فحص الحركات…'
+                    : pending > 0
+                    ? 'يوجد $pending حركة غير مرحّلة'
+                    : error != null
+                    ? 'تعذرت المزامنة: $error'
+                    : 'كل الحركات مرحّلة';
+                return IconButton(
+                  tooltip: '$status$connection',
+                  onPressed: widget.onPressed,
+                  icon: Badge(
+                    isLabelVisible: pending > 0 || snapshot.hasError,
+                    backgroundColor: SyncStatusButton.unsyncedColor,
+                    label: Text(snapshot.hasError ? '!' : '$pending'),
+                    child: Icon(
+                      error != null || snapshot.hasError
+                          ? Icons.sync_problem
+                          : ApiClient.workOffline.value
+                          ? Icons.wifi_off
+                          : offline
+                          ? Icons.cloud_off_outlined
+                          : unsynced
+                          ? Icons.cloud_upload_outlined
+                          : Icons.cloud_done_outlined,
+                      color: color,
+                      size: 22,
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             );
           },
         ),

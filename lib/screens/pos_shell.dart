@@ -595,13 +595,13 @@ class _PosShellState extends State<PosShell> {
                                   const WorkOfflineToggle(),
                                   const LogoutButton(),
                                 ],
-                                if (!_isAndroid)
-                                  SyncStatusButton(
-                                    onPressed: () => open(
-                                      'المزامنة والفواتير المحلية',
-                                      const SyncScreen(),
-                                    ),
+                                // On every screen: green when everything reached the server, red otherwise.
+                                SyncStatusButton(
+                                  onPressed: () => open(
+                                    'المزامنة والفواتير المحلية',
+                                    const SyncScreen(),
                                   ),
+                                ),
                               ],
                             ),
                           ),

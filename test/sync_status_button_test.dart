@@ -68,4 +68,46 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('green when every operation is sent, red while any is not', (
+    tester,
+  ) async {
+    var records = <Map<String, dynamic>>[
+      {'status': 'confirmed'},
+      {'status': 'verified_saved'},
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SyncStatusButton(
+            onPressed: () {},
+            loadRecords: () async => records,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Color? iconColor() => tester.widget<Icon>(find.byType(Icon)).color;
+    expect(iconColor(), SyncStatusButton.syncedColor);
+    expect(find.byTooltip('كل الحركات مرحّلة'), findsOneWidget);
+
+    records = [
+      ...records,
+      {'status': 'queued'},
+      {'status': 'rejected'},
+    ];
+    SyncService.revision.value++;
+    await tester.pumpAndSettle();
+    expect(iconColor(), SyncStatusButton.unsyncedColor);
+    expect(find.byTooltip('يوجد 2 حركة غير مرحّلة'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+
+    records = [
+      {'status': 'confirmed'},
+    ];
+    SyncService.revision.value++;
+    await tester.pumpAndSettle();
+    expect(iconColor(), SyncStatusButton.syncedColor);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
