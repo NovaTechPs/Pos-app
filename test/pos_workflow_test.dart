@@ -1294,6 +1294,63 @@ void main() {
   }
 
   testDesktopWidgets(
+    'Enter or F3 in the invoice notes saves the note and never completes the sale',
+    (tester) async {
+      await ApiClient.saveSession(token: 'test-token', session: {'user': user});
+      var sales = 0;
+      mockServer(
+        onSale: (body) async {
+          sales++;
+          return response({'message': 'unexpected sale'}, 500);
+        },
+      );
+      await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('pos-barcode-input')),
+        '00123',
+      );
+      await tester.pumpAndSettle();
+      String notesText() => tester
+          .widget<TextField>(
+            find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(TextField),
+            ),
+          )
+          .controller!
+          .text;
+      for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.f3]) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        expect(find.text('ملاحظات الفاتورة'), findsOneWidget);
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          'ملاحظة ${key.keyLabel}',
+        );
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        expect(notesText(), 'ملاحظة ${key.keyLabel}');
+        await tester.tap(find.text('إلغاء'));
+        await tester.pumpAndSettle();
+      }
+      expect(sales, 0);
+      expect(
+        tester.widget<PosWorkspace>(find.byType(PosWorkspace)).cart,
+        hasLength(1),
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testDesktopWidgets(
     'line editor accepts fractional quantity and manual unit price',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);

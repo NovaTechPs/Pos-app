@@ -96,6 +96,9 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   bool _addDialogOpen = false;
   bool _holdPromptOpen = false;
 
+  /// The invoice-notes window handles its own keys: F3 there saves the note, never the sale.
+  bool _notesOpen = false;
+
   /// The line the cashier just added (new or merged); the invoice table
   /// scrolls to it on every add, like the web POS.
   int _addedLine = -1;
@@ -2493,38 +2496,57 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   Future<bool> _editInvoiceNotes({bool forHold = false}) async {
     if (_refuseWhileViewing()) return false;
     final controller = TextEditingController(text: _invoiceNotes);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(forHold ? 'ملاحظة الفاتورة المعلقة' : 'ملاحظات الفاتورة'),
-        content: SizedBox(
-          width: 420,
-          child: TextField(
-            key: forHold ? const Key('pos-hold-notes') : null,
-            controller: controller,
-            minLines: 3,
-            maxLines: 6,
-            maxLength: 500,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'اكتب ملاحظات الفاتورة...',
+    _notesOpen = true;
+    final String? result;
+    try {
+      result = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) {
+          void save() => Navigator.pop(dialogContext, controller.text.trim());
+          return AlertDialog(
+            title: Text(
+              forHold ? 'ملاحظة الفاتورة المعلقة' : 'ملاحظات الفاتورة',
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: Text(forHold ? 'تعليق الفاتورة' : 'حفظ الملاحظات'),
-          ),
-        ],
-      ),
-    );
-    if (mounted && result != null) setState(() => _invoiceNotes = result);
+            content: SizedBox(
+              width: 420,
+              // Enter or F3 saves the note and closes the window; Shift+Enter starts a new line.
+              child: CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.enter): save,
+                  const SingleActivator(LogicalKeyboardKey.numpadEnter): save,
+                  const SingleActivator(LogicalKeyboardKey.f3): save,
+                },
+                child: TextField(
+                  key: forHold ? const Key('pos-hold-notes') : null,
+                  controller: controller,
+                  minLines: 3,
+                  maxLines: 6,
+                  maxLength: 500,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'اكتب ملاحظات الفاتورة...',
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: save,
+                child: Text(forHold ? 'تعليق الفاتورة' : 'حفظ الملاحظات'),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      _notesOpen = false;
+    }
+    final notes = result;
+    if (mounted && notes != null) setState(() => _invoiceNotes = notes);
     _restoreBarcodeFocus();
     // Release the controller after the dialog's closing animation.
     unawaited(
@@ -3741,7 +3763,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   Timer? _focusBarcodeAfterTyping;
 
   bool _handleShortcut(KeyEvent event) {
-    if (!mounted || !PosShell.isActive(context)) return false;
+    if (!mounted || !PosShell.isActive(context) || _notesOpen) return false;
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isControlPressed ||
         keyboard.isAltPressed ||
