@@ -15,6 +15,7 @@ class ReturnsScreen extends StatefulWidget {
 
 class _ReturnsScreenState extends State<ReturnsScreen> {
   final _invoice = TextEditingController();
+  final _invoiceFocus = FocusNode();
   final _reason = TextEditingController();
   final _service = ReturnService();
   late final CheckoutService _journal;
@@ -51,6 +52,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   @override
   void dispose() {
     _invoice.dispose();
+    _invoiceFocus.dispose();
     _reason.dispose();
     _clearQuantities();
     super.dispose();
@@ -167,6 +169,11 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       if (!mounted) return;
       if (result['success'] == true) {
         final order = result['order'];
+        // A saved return starts a new, empty page for the next one.
+        _clearQuantities();
+        _invoice.clear();
+        _reason.clear();
+        _invoiceFocus.requestFocus();
         setState(() {
           _order = null;
           _message = result['queued'] == true
@@ -226,6 +233,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
               ),
             TextField(
               controller: _invoice,
+              focusNode: _invoiceFocus,
               textDirection: TextDirection.ltr,
               decoration: const InputDecoration(
                 labelText: 'رقم الفاتورة الأصلية',
