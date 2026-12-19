@@ -2719,6 +2719,17 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   Future<void> _unlockViewedInvoice() async {
     final order = _viewingInvoice;
     if (order == null) return;
+    // A copy read from this device (offline) is locked for editing because it
+    // needs the server, not because it is a web or wholesale invoice.
+    if (order['offline_copy'] == true) {
+      _showMessage(
+        'هذه الفاتورة محفوظة على الجهاز دون اتصال، وتعديلها يحتاج الاتصال بالخادم. '
+        'بعد عودة الاتصال وترحيل الفواتير افتحها من البحث ثم اضغط «تعديل». '
+        'للإرجاع الآن: اضغط «فاتورة جديدة» ثم «مرتجع» وأضف الأصناف.',
+        isError: true,
+      );
+      return;
+    }
     if (!_viewedInvoiceEditable) {
       _showMessage(
         'هذه فاتورة مبيعات من الويب أو الجملة؛ عدّلها من صفحة فاتورة المبيعات.',
