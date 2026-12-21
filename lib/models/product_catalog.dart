@@ -6,7 +6,7 @@ class ProductCatalog {
   ProductCatalog(List<dynamic> categories) {
     for (final category in categories) {
       final categoryId = SaleData.id(category['id']);
-      final members = <dynamic>[];
+      final entries = <_Entry>[];
       for (final product in (category['products'] as List? ?? const [])) {
         final codes = BarcodeService.codes(product).toList(growable: false);
         final entry = _Entry(
@@ -17,14 +17,14 @@ class ProductCatalog {
           codes,
         );
         _entries.add(entry);
-        members.add(product);
+        entries.add(entry);
         for (final code in codes) {
           _barcodes.putIfAbsent(code, () => product);
         }
       }
-      (_categories[categoryId] ??= []).addAll(members);
+      (_categories[categoryId] ??= []).addAll(entries);
     }
-    _all = List<dynamic>.unmodifiable(_entries.map((entry) => entry.product));
+    _all = _ranked(_entries, '');
     final codes = _barcodes.keys.toList()..sort();
     for (var i = 0; i + 1 < codes.length; i++) {
       if (codes[i + 1].startsWith(codes[i])) _barcodePrefixes.add(codes[i]);
@@ -32,7 +32,8 @@ class ProductCatalog {
   }
 
   final _entries = <_Entry>[];
-  final _categories = <int?, List<dynamic>>{};
+  final _categories = <int?, List<_Entry>>{};
+  final _rankedCategories = <int?, List<dynamic>>{};
   final _barcodes = <String, dynamic>{};
   final _barcodePrefixes = <String>{};
   bool isCompleteBarcode(String value) {
@@ -61,8 +62,13 @@ class ProductCatalog {
     _lastCategory = categoryId;
     final words = query.split(' ');
     return _lastResult = query.isEmpty
-        ? (categoryId == null ? _all : _categories[categoryId] ?? const [])
-        : _byStock(
+        ? (categoryId == null
+              ? _all
+              : _rankedCategories[categoryId] ??= _ranked(
+                  _categories[categoryId] ?? const [],
+                  '',
+                ))
+        : _ranked(
             _entries
                 .where(
                   (entry) =>
@@ -74,29 +80,51 @@ class ProductCatalog {
           );
   }
 
-  /// Exact barcode or product number first (a scan stays on top), then from the
-  /// most to the least stock in this branch; items with none in the branch follow,
-  /// from the most to the least shared stock. Equal items keep their catalog order.
-  static List<dynamic> _byStock(List<_Entry> matches, String query) {
+  /// Exact barcode or product number first (a scan stays on top); items with no
+  /// stock in any branch go last. Otherwise the best sellers come first, then the
+  /// most stock in this branch, then items out in the branch by their shared stock.
+  /// Equal items keep their catalog order. An empty [query] has no exact match.
+  static List<dynamic> _ranked(List<_Entry> matches, String query) {
     int exact(_Entry entry) =>
-        entry.codes.contains(query) ||
-            normalizeSearch('${entry.product['product_number'] ?? ''}') == query
+        query.isNotEmpty &&
+            (entry.codes.contains(query) ||
+                normalizeSearch('${entry.product['product_number'] ?? ''}') ==
+                    query)
         ? 0
         : 1;
-    double local(_Entry entry) =>
-        SaleData.number(entry.product['stock_quantity']) ?? 0;
+    double? value(_Entry entry, String key) =>
+        SaleData.number(entry.product[key]);
+    double local(_Entry entry) => value(entry, 'stock_quantity') ?? 0;
+    // Older servers send no total: the shared stock, else this branch's, stands in.
+    double everywhere(_Entry entry) =>
+        value(entry, 'total_stock_quantity') ??
+        value(entry, 'shared_stock_quantity') ??
+        local(entry);
+    int empty(_Entry entry) => everywhere(entry) > 0 ? 0 : 1;
+    double sold(_Entry entry) => value(entry, 'sold_quantity') ?? 0;
     int tier(_Entry entry) => local(entry) > 0 ? 0 : 1;
     double stock(_Entry entry) => local(entry) > 0
         ? local(entry)
-        : SaleData.number(entry.product['shared_stock_quantity']) ?? 0;
-    final ranked = [for (var i = 0; i < matches.length; i++) (i, matches[i])];
+        : value(entry, 'shared_stock_quantity') ?? 0;
+    final ranked = [
+      for (var i = 0; i < matches.length; i++)
+        (
+          i,
+          matches[i],
+          exact(matches[i]),
+          empty(matches[i]),
+          sold(matches[i]),
+          tier(matches[i]),
+          stock(matches[i]),
+        ),
+    ];
     ranked.sort((a, b) {
-      final byExact = exact(a.$2).compareTo(exact(b.$2));
-      if (byExact != 0) return byExact;
-      final byTier = tier(a.$2).compareTo(tier(b.$2));
-      if (byTier != 0) return byTier;
-      final byStock = stock(b.$2).compareTo(stock(a.$2));
-      return byStock != 0 ? byStock : a.$1.compareTo(b.$1);
+      var order = a.$3.compareTo(b.$3);
+      if (order == 0) order = a.$4.compareTo(b.$4);
+      if (order == 0) order = b.$5.compareTo(a.$5);
+      if (order == 0) order = a.$6.compareTo(b.$6);
+      if (order == 0) order = b.$7.compareTo(a.$7);
+      return order != 0 ? order : a.$1.compareTo(b.$1);
     });
     return List<dynamic>.unmodifiable(ranked.map((item) => item.$2.product));
   }

@@ -75,7 +75,71 @@ void main() {
 
       expect(ids('كوستر قش'), [2, 4, 1, 3]);
       expect(ids('777'), [5, 6]);
-      expect(ids(''), [1, 2, 3, 4, 5, 6]);
+      expect(ids(''), [6, 2, 4, 1, 5, 3]);
+    },
+  );
+  test(
+    'search lists best sellers first and items with no stock anywhere last',
+    () {
+      final catalog = ProductCatalog([
+        {
+          'id': 1,
+          'products': [
+            // Out in every branch: last however well it sold.
+            {
+              'id': 1,
+              'name': 'شاي',
+              'sold_quantity': 900,
+              'stock_quantity': 0,
+              'total_stock_quantity': 0,
+            },
+            {
+              'id': 2,
+              'name': 'شاي',
+              'sold_quantity': 5,
+              'stock_quantity': 80,
+              'total_stock_quantity': 80,
+            },
+            // Out here but in another branch: still ranked by its sales.
+            {
+              'id': 3,
+              'name': 'شاي',
+              'sold_quantity': 300,
+              'stock_quantity': 0,
+              'total_stock_quantity': 4,
+            },
+            {
+              'id': 4,
+              'name': 'شاي',
+              'sold_quantity': '40',
+              'stock_quantity': 2,
+              'total_stock_quantity': 2,
+            },
+            {
+              'id': 5,
+              'name': 'شاي',
+              'stock_quantity': 9,
+              'total_stock_quantity': 9,
+            },
+            {
+              'id': 6,
+              'name': 'شاي',
+              'barcode': 'شاي',
+              'stock_quantity': 0,
+              'total_stock_quantity': 0,
+            },
+          ],
+        },
+      ]);
+      List<Object?> ids(String query, [int? category]) => catalog
+          .search(query, category)
+          .map((product) => product['id'])
+          .toList();
+
+      expect(ids('شاي'), [6, 3, 4, 2, 5, 1]);
+      // Before anything is typed the list starts from the best sellers too.
+      expect(ids(''), [3, 4, 2, 5, 1, 6]);
+      expect(ids('', 1), [3, 4, 2, 5, 1, 6]);
     },
   );
   test('search ranks branch stock first, then shared stock for items out in the branch', () {
