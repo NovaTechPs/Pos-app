@@ -26,7 +26,11 @@ import 'update_screen.dart';
 import 'printer_settings_screen.dart';
 import 'reports_screen.dart';
 import 'barcode_labels_screen.dart';
+import 'account_notes_screen.dart';
+import 'daily_settlement_screen.dart';
 import 'employees_screen.dart';
+import 'exchange_rates_screen.dart';
+import 'purchase_returns_screen.dart';
 import 'parties_screen.dart';
 import 'categories_screen.dart';
 import 'products_screen.dart';
@@ -225,6 +229,10 @@ class _PosShellState extends State<PosShell> {
           'حركات المخزون': StockMovementsScreen(user: widget.user),
           'تحويلات المخزون': StockTransfersScreen(user: widget.user),
           'سجل السندات': const VouchersScreen(),
+          'مردود المشتريات': PurchaseReturnsScreen(user: widget.user),
+          'إشعارات دائن ومدين': const AccountNotesScreen(),
+          'التسوية اليومية': DailySettlementScreen(user: widget.user),
+          'أسعار الصرف': const ExchangeRatesScreen(),
           'الموظفون': EmployeesScreen(user: widget.user),
           _updates: const UpdateScreen(),
         }
@@ -265,6 +273,10 @@ class _PosShellState extends State<PosShell> {
           'حركات المخزون': StockMovementsScreen(user: widget.user),
           'تحويلات المخزون': StockTransfersScreen(user: widget.user),
           'سجل السندات': const VouchersScreen(),
+          'مردود المشتريات': PurchaseReturnsScreen(user: widget.user),
+          'إشعارات دائن ومدين': const AccountNotesScreen(),
+          'التسوية اليومية': DailySettlementScreen(user: widget.user),
+          'أسعار الصرف': const ExchangeRatesScreen(),
           'الموظفون': EmployeesScreen(user: widget.user),
           _updates: const UpdateScreen(),
         };
@@ -753,6 +765,7 @@ class _PosShellState extends State<PosShell> {
         ('مبيعات الجملة', Icons.local_shipping_outlined),
         ('مرتجعات المبيعات', Icons.undo_rounded),
         ('فاتورة مشتريات', Icons.download_outlined),
+        ('مردود المشتريات', Icons.upload_outlined),
         ('سجل الفواتير', Icons.history),
       ],
     ),
@@ -765,6 +778,9 @@ class _PosShellState extends State<PosShell> {
         ('سند دفع', Icons.payments_outlined),
         ('سند صرف', Icons.money_off_outlined),
         ('سجل السندات', Icons.list_alt_outlined),
+        ('إشعارات دائن ومدين', Icons.note_alt_outlined),
+        ('التسوية اليومية', Icons.account_balance_wallet_outlined),
+        ('أسعار الصرف', Icons.currency_exchange),
         ('الموظفون', Icons.groups_outlined),
         ('شؤون الموظف', Icons.badge_outlined),
       ],

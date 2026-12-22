@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 import '../models/sale_data.dart';
+import 'accounts_service.dart';
 import 'api_client.dart';
 import 'api_config.dart';
 import 'api_exception.dart';
@@ -97,6 +98,9 @@ class ManagementService {
       () => attendance(1),
       () => advances(1),
       const StockService().categories,
+      ...const AccountsService().firstPages(
+        SaleData.id(ApiClient.user?['branch_id']),
+      ),
       if (SaleData.id(ApiClient.user?['branch_id']) case final branch?) ...[
         () => const StockService().counts(branch, 1),
         () => const StockService().offers(branch),

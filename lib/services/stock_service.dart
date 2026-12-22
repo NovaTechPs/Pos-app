@@ -23,7 +23,8 @@ class StockService {
     return query.isEmpty ? uri : uri.replace(queryParameters: query);
   }
 
-  static Future<Map<String, dynamic>> _read(Uri uri) async {
+  /// Reads a page, or its last copy without internet.
+  static Future<Map<String, dynamic>> read(Uri uri) async {
     try {
       return await SavedCopy.read(uri);
     } on ApiException catch (error) {
@@ -207,7 +208,7 @@ class StockService {
   // Categories -------------------------------------------------------------
 
   Future<Map<String, dynamic>> categories() async {
-    final page = await _read(_uri('categories'));
+    final page = await read(_uri('categories'));
     final rows = [
       for (final row
           in (page['categories'] as List? ?? const []).whereType<Map>())
@@ -258,7 +259,7 @@ class StockService {
 
   /// The branch's quantity offers, with those this device saved and has not sent yet.
   Future<Map<String, dynamic>> offers(int branchId) async {
-    final data = await _read(
+    final data = await read(
       _uri('offers', {'branch_id': '$branchId', 'per_page': '500'}),
     );
     final rows = [
@@ -318,7 +319,7 @@ class StockService {
     int page, {
     Map<String, String> filters = const {},
   }) async {
-    final data = await _read(
+    final data = await read(
       _uri('stock/vouchers', {
         'branch_id': '$branchId',
         'per_page': '50',
@@ -380,7 +381,7 @@ class StockService {
     int branchId,
     int page, {
     required Map<String, String> filters,
-  }) => _read(
+  }) => read(
     _uri('stock/movements', {
       'branch_id': '$branchId',
       'per_page': '50',
@@ -401,7 +402,7 @@ class StockService {
 
   /// The branch's counts, the ones waiting on this device first.
   Future<Map<String, dynamic>> counts(int branchId, int page) async {
-    final data = await _read(
+    final data = await read(
       _uri('stock/counts', {
         'branch_id': '$branchId',
         'per_page': '50',
@@ -429,7 +430,7 @@ class StockService {
   }
 
   Future<Map<String, dynamic>> count(int branchId, int id) =>
-      _read(_uri('stock/counts/$id', {'branch_id': '$branchId'}))
+      read(_uri('stock/counts/$id', {'branch_id': '$branchId'}))
           .then((data) => Map<String, dynamic>.from(data['count'] as Map));
 
   /// Approves the counted [lines]; null when the count was kept on this device. It goes after
@@ -534,6 +535,7 @@ class StockService {
           'pos/purchases',
           'stock/counts',
           'stock/vouchers',
+          'purchase-returns',
         }.contains(endpoint) ||
         (endpoint.startsWith('stock/transfers/'));
   }
@@ -584,6 +586,7 @@ class StockService {
         if (item['condition'] == 'damaged') continue;
         final leaves =
             _sales.contains(endpoint) ||
+            endpoint == 'purchase-returns' ||
             endpoint == 'stock/vouchers' && payload['type'] == 'out';
         add(item['product_id'], leaves ? -quantity : quantity);
       }

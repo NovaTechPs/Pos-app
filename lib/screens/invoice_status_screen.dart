@@ -110,6 +110,11 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
           (record['payload'] as Map?)?['type'] == 'out'
               ? 'سند إخراج مخزون'
               : 'سند إدخال مخزون',
+        'purchase-returns' => 'مردود مشتريات',
+        'account-notes' =>
+          (record['payload'] as Map?)?['type'] == 'debit'
+              ? 'إشعار مدين'
+              : 'إشعار دائن',
         'offers' => 'عرض جديد',
         final String path when path.startsWith('offers/') => 'تعديل عرض',
         'stock/transfers' => 'طلب تحويل مخزون',
@@ -129,6 +134,8 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
     final number =
         order['voucher_number'] ??
         order['invoice_number'] ??
+        order['reference_number'] ??
+        order['note_number'] ??
         order['reference'];
     return number == null ? null : '$number';
   }
