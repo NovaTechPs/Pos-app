@@ -100,6 +100,21 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
               : 'سند صرف',
         'orders/returns' => 'مرتجع',
         'customers' => 'زبون جديد',
+        'pos/products' => 'منتج جديد',
+        final String path when path.startsWith('pos/products/') =>
+          'تعديل منتج',
+        'categories' => 'تصنيف جديد',
+        final String path when path.startsWith('categories/') => 'تعديل تصنيف',
+        'stock/counts' => 'جرد مخزون',
+        'stock/vouchers' =>
+          (record['payload'] as Map?)?['type'] == 'out'
+              ? 'سند إخراج مخزون'
+              : 'سند إدخال مخزون',
+        'offers' => 'عرض جديد',
+        final String path when path.startsWith('offers/') => 'تعديل عرض',
+        'stock/transfers' => 'طلب تحويل مخزون',
+        final String path when path.startsWith('stock/transfers/') =>
+          path.endsWith('/approve') ? 'اعتماد تحويل' : 'إلغاء تحويل',
         'shifts/open' => 'فتح وردية',
         'shifts/close' => 'إغلاق وردية',
         'pos/purchases' => 'فاتورة مشتريات',

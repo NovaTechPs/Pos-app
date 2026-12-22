@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,7 +19,7 @@ Future<Map<String, dynamic>?> showProductEditDialog(
   builder: (_) => ProductEditDialog(
     productId: productId,
     branchId: branchId,
-    service: service ?? ProductMaintenanceService(),
+    service: service ?? const ProductMaintenanceService(),
   ),
 );
 
@@ -104,6 +106,8 @@ class _ProductEditDialogState extends State<ProductEditDialog> {
   final List<TextEditingController> _barcodes = [];
   final List<_BranchPrice> _branches = [];
 
+  /// What the form held when it opened: only what changed since is kept without internet.
+  Map<String, dynamic> _opened = const {};
   bool _loading = true, _saving = false;
   String? _loadError, _saveError;
   int? _categoryId, _webCategoryId;
@@ -190,6 +194,7 @@ class _ProductEditDialogState extends State<ProductEditDialog> {
             .toList();
         _offerStart.text = _date(now);
         _offerEnd.text = _date(now.add(const Duration(days: 7)));
+        _opened = _payload();
         _loading = false;
       });
     } catch (error) {
@@ -208,19 +213,10 @@ class _ProductEditDialogState extends State<ProductEditDialog> {
       _offerQuantity.text.trim().isNotEmpty ||
       _offerPrice.text.trim().isNotEmpty;
 
-  Future<void> _save() async {
-    if (_saving || _loading || _loadError != null) return;
-    if (!_form.currentState!.validate()) return;
-    final current = _current;
-    if (current == null) return;
-    setState(() {
-      _saving = true;
-      _saveError = null;
-    });
+  Map<String, dynamic> _payload() {
     final start = _parseDate(_offerStart.text);
     final end = _offerHasEnd ? _parseDate(_offerEnd.text) : null;
-    try {
-      final product = await widget.service.update(widget.productId, {
+    return {
         'branch_id': widget.branchId,
         'name': _name.text.trim(),
         'category_id': _categoryId,
@@ -248,10 +244,50 @@ class _ProductEditDialogState extends State<ProductEditDialog> {
           'offer': {
             'quantity': SaleData.number(_offerQuantity.text),
             'price': SaleData.number(_offerPrice.text),
-            'start_at': '${_date(start!)}:00',
+            if (start != null) 'start_at': '${_date(start)}:00',
             if (end != null) 'end_at': '${_date(end)}:00',
           },
-      });
+    };
+  }
+
+  /// The fields that differ from the opened form; a branch's prices one by one.
+  Map<String, dynamic> _changes(Map<String, dynamic> payload) {
+    bool same(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
+    final changes = {
+      for (final entry in payload.entries)
+        if (entry.key != 'branch_prices' &&
+            !same(entry.value, _opened[entry.key]))
+          entry.key: entry.value,
+    };
+    final prices = <String, dynamic>{};
+    for (final branch in (payload['branch_prices'] as Map).entries) {
+      final before = (_opened['branch_prices'] as Map?)?[branch.key] as Map?;
+      final changed = {
+        for (final price in (branch.value as Map).entries)
+          if (!same(price.value, before?[price.key])) '${price.key}': price.value,
+      };
+      if (changed.isNotEmpty) prices['${branch.key}'] = changed;
+    }
+    if (prices.isNotEmpty) changes['branch_prices'] = prices;
+    return changes;
+  }
+
+  Future<void> _save() async {
+    if (_saving || _loading || _loadError != null) return;
+    if (!_form.currentState!.validate()) return;
+    final current = _current;
+    if (current == null) return;
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    final payload = _payload();
+    try {
+      final product = await widget.service.update(
+        widget.productId,
+        payload,
+        changes: _changes(payload),
+      );
       if (mounted) Navigator.pop(context, product);
     } catch (error) {
       if (mounted) setState(() => _saveError = '$error');
