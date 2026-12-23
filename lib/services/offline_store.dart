@@ -242,10 +242,11 @@ class OfflineStore {
   String _cacheKey(Uri uri) =>
       '${_prefix}cache_${Uri.encodeComponent(uri.toString())}';
 
-  Future<void> cache(Uri uri, String body) async {
+  /// [savedAt] is given when [body] is a copy of an earlier snapshot, which keeps its date.
+  Future<void> cache(Uri uri, String body, {String? savedAt}) async {
     // Validate before replacing a usable snapshot with a gateway error page.
     if (!await _isJsonObject(body)) return;
-    final savedAt = DateTime.now().toUtc().toIso8601String();
+    savedAt ??= DateTime.now().toUtc().toIso8601String();
     await _saveDatabaseSnapshot(uri, body, savedAt);
     final file = _cacheFile(_cacheKey(uri));
     if (file != null) {
@@ -299,6 +300,23 @@ class OfflineStore {
       );
     }
     return snapshot;
+  }
+
+  /// When the snapshot of [uri] was read from the server; null when there is none.
+  Future<DateTime?> savedAt(Uri uri) async {
+    // Snapshots of the first versions have no date: older than any other.
+    DateTime parse(Object? value) =>
+        DateTime.tryParse('${value ?? ''}') ?? DateTime.utc(2000);
+    if (_database.isReady) {
+      try {
+        final saved = await _database.snapshotSavedAt(scope: scope, uri: uri);
+        if (saved != null) return parse(saved);
+      } catch (_) {
+        // Read the date from the existing cache below.
+      }
+    }
+    final snapshot = await cached(uri);
+    return snapshot == null ? null : parse(snapshot['saved_at']);
   }
 
   /// Cheap existence check that does not read or decrypt the snapshot.

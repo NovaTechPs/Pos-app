@@ -2,6 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waslapos_app/models/product_catalog.dart';
 
 void main() {
+  test('search finds «جرانيت» and «غرانيت» by either spelling', () {
+    final catalog = ProductCatalog([
+      {
+        'products': [
+          {'id': 1, 'name': 'طنجرة جرانيت سكب حجم 24 سم'},
+          {'id': 2, 'name': 'طنجرة سكب غرانيت'},
+          {'id': 3, 'name': 'طنجرة ستانلس'},
+        ],
+      },
+    ]);
+    for (final query in ['طنجرة سكب غرانيت', 'طنجره سكب جرانيت']) {
+      expect(catalog.search(query, null).map((product) => product['id']), [
+        1,
+        2,
+      ]);
+    }
+  });
+
   test('search treats ة as ه and every alef form as ا', () {
     final catalog = ProductCatalog([
       {

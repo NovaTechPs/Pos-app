@@ -413,6 +413,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     HardwareKeyboard.instance.addHandler(_handleShortcut);
     _wasOffline = ApiClient.offline.value;
     ApiClient.offline.addListener(_onOfflineChanged);
+    ApiClient.workOffline.addListener(_showSavedCatalog);
     _startNetworkMonitoring();
     _initializeCheckout();
     _automaticSyncTimer = Timer.periodic(
@@ -481,6 +482,45 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   bool _wasOffline = false;
   Stopwatch? _lastFreshRefresh;
 
+  /// The switch to offline has just downloaded the products: list those instead of the ones
+  /// this screen loaded earlier.
+  Future<void> _showSavedCatalog() async {
+    if (!ApiClient.workOffline.value ||
+        !mounted ||
+        _isLoading ||
+        _isRepricing ||
+        _loadError != null) {
+      return;
+    }
+    final customerId = _selectedCustomerId;
+    try {
+      final categories = await PosService().fetchCategories(
+        _branchId,
+        customerId: customerId,
+        pricingBranchId: _customerPricingBranch(customerId),
+        preferCache: true,
+      );
+      if (!mounted ||
+          !ApiClient.workOffline.value ||
+          customerId != _selectedCustomerId ||
+          _isCheckingOut ||
+          _isRepricing ||
+          _isLoading) {
+        return;
+      }
+      setState(() {
+        _categories = categories;
+        if (!categories.any(
+          (category) => SaleData.id(category['id']) == _selectedCategoryId,
+        )) {
+          _selectedCategoryId = null;
+        }
+      });
+    } catch (_) {
+      /* The products already on screen stay. */
+    }
+  }
+
   /// Any successful server call (sync, sync screen, probe) can end offline
   /// mode; replace the cached catalog/shift with fresh data when it does.
   void _onOfflineChanged() {
@@ -498,6 +538,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     ApiClient.offline.removeListener(_onOfflineChanged);
+    ApiClient.workOffline.removeListener(_showSavedCatalog);
     _persistDraft();
     _networkSubscription?.cancel();
     _automaticSyncTimer?.cancel();
@@ -726,7 +767,11 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       await SyncService.synchronizeAutomatically();
       if (!mounted || token != ApiClient.token) return;
       final results = await Future.wait<dynamic>([
-        service.fetchCategories(_branchId, customerId: customerId),
+        service.fetchCategories(
+          _branchId,
+          customerId: customerId,
+          savedCopyTimeout: PosService.catalogWait,
+        ),
         _customerService.fetchCustomers(),
         _shiftService.fetchActiveShift(_branchId),
       ]);

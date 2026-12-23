@@ -100,6 +100,33 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
               : 'سند صرف',
         'orders/returns' => 'مرتجع',
         'customers' => 'زبون جديد',
+        'pos/products' => 'منتج جديد',
+        final String path when path.startsWith('pos/products/') =>
+          'تعديل منتج',
+        'categories' => 'تصنيف جديد',
+        final String path when path.startsWith('categories/') => 'تعديل تصنيف',
+        'stock/counts' => 'جرد مخزون',
+        'stock/vouchers' =>
+          (record['payload'] as Map?)?['type'] == 'out'
+              ? 'سند إخراج مخزون'
+              : 'سند إدخال مخزون',
+        'purchase-returns' => 'مردود مشتريات',
+        'account-notes' =>
+          (record['payload'] as Map?)?['type'] == 'debit'
+              ? 'إشعار مدين'
+              : 'إشعار دائن',
+        'employee-tasks' => 'مهمة جديدة',
+        final String path when path.startsWith('employee-tasks/') =>
+          path.endsWith('/status') ? 'حالة مهمة' : 'خطوة مهمة',
+        'payroll/adjustments' =>
+          (record['payload'] as Map?)?['kind'] == 'bonus'
+              ? 'مكافأة موظف'
+              : 'خصم على موظف',
+        'offers' => 'عرض جديد',
+        final String path when path.startsWith('offers/') => 'تعديل عرض',
+        'stock/transfers' => 'طلب تحويل مخزون',
+        final String path when path.startsWith('stock/transfers/') =>
+          path.endsWith('/approve') ? 'اعتماد تحويل' : 'إلغاء تحويل',
         'shifts/open' => 'فتح وردية',
         'shifts/close' => 'إغلاق وردية',
         'pos/purchases' => 'فاتورة مشتريات',
@@ -114,6 +141,8 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
     final number =
         order['voucher_number'] ??
         order['invoice_number'] ??
+        order['reference_number'] ??
+        order['note_number'] ??
         order['reference'];
     return number == null ? null : '$number';
   }
