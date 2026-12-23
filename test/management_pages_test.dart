@@ -11,6 +11,7 @@ import 'package:waslapos_app/screens/parties_screen.dart';
 import 'package:waslapos_app/screens/stock_transfers_screen.dart';
 import 'package:waslapos_app/screens/vouchers_screen.dart';
 import 'package:waslapos_app/services/api_client.dart';
+import 'package:waslapos_app/services/api_config.dart';
 import 'package:waslapos_app/services/management_service.dart';
 import 'package:waslapos_app/services/saved_copy.dart';
 import 'package:waslapos_app/widgets/work_offline_toggle.dart';
@@ -144,6 +145,19 @@ void main() {
       expect(SavedCopy.savedAt(await read()), isNotNull);
     }
     expect(sent, isEmpty);
+  });
+
+  test('going offline downloads the products of both sale screens', () async {
+    await WorkOfflineToggle.set(true);
+    for (final path in ['pos/products', 'wholesale/products']) {
+      expect(
+        await ApiClient.offlineStore!.hasCached(
+          Uri.parse('${ApiConfig.baseUrl}/$path?branch_id=3'),
+        ),
+        isTrue,
+        reason: path,
+      );
+    }
   });
 
   test(

@@ -152,7 +152,7 @@ class ProductCatalog {
   static final _spaces = RegExp(r'\s+');
 
   /// One spelling for search: no diacritics or tatweel, ا for every alef, ي for ى/ئ, و for ؤ,
-  /// ه for ة, no lone hamza, and Western digits for the Arabic-Indic ones phone keyboards type.
+  /// ه for ة, «جرانيت» for «غرانيت», no lone hamza, and Western digits for the Arabic-Indic ones phone keyboards type.
   static String normalizeSearch(String value) => value
       .toLowerCase()
       .replaceAll(_marks, '')
@@ -162,6 +162,7 @@ class ProductCatalog {
       .replaceAll('ؤ', 'و')
       .replaceAll('ء', '')
       .replaceAll('ة', 'ه')
+      .replaceAll('غرانيت', 'جرانيت')
       .replaceAllMapped(_digits, (match) {
         final unit = match[0]!.codeUnitAt(0);
         return '${unit >= 0x06F0 ? unit - 0x06F0 : unit - 0x0660}';

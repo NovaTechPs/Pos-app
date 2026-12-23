@@ -274,11 +274,58 @@ class PosService {
     ApiException.decode(response);
   }
 
+  /// How long a refresh behind the screen waits for the whole catalog (several megabytes).
+  static const catalogWait = Duration(seconds: 60);
+
+  /// Downloads the products of the POS and of the sales invoices, so that working offline
+  /// finds every item the server has now. What cannot be read keeps its earlier copy.
+  static Future<void> keepCatalogForOffline(int branchId) => Future.wait([
+    for (final path in ['pos/products', 'wholesale/products'])
+      ApiClient.get(
+        Uri.parse('$baseUrl/$path?branch_id=$branchId'),
+        cacheForOffline: true,
+        timeout: catalogWait,
+      ).then<void>((_) {}, onError: (Object _) {}),
+  ]);
+
+  /// The branch's prices serve every customer, so the newest copy of the catalog is used: a
+  /// customer's own copy may date from their last visit and miss the items added since.
+  Future<void> _useNewestCopy(
+    Uri uri,
+    int branchId,
+    int pricingBranchId,
+  ) async {
+    final store = ApiClient.offlineStore;
+    if (store == null) return;
+    var newest = uri;
+    var newestAt = await store.savedAt(uri);
+    for (final other in [
+      _pricingSnapshot(branchId, pricingBranchId),
+      if (pricingBranchId == branchId)
+        Uri.parse('$baseUrl/pos/products?branch_id=$branchId'),
+    ]) {
+      final at = await store.savedAt(other);
+      if (at != null && (newestAt == null || at.isAfter(newestAt))) {
+        newest = other;
+        newestAt = at;
+      }
+    }
+    if (newest == uri) return;
+    final copy = await store.cached(newest);
+    if (copy == null) return;
+    await store.cache(
+      uri,
+      copy['body'] as String,
+      savedAt: copy['saved_at'] as String?,
+    );
+  }
+
   Future<List<dynamic>> fetchCategories(
     int branchId, {
     int? customerId,
     bool preferCache = false,
     int? pricingBranchId,
+    Duration? savedCopyTimeout,
   }) async {
     _freshCatalogUri = null;
     _freshCatalogBody = null;
@@ -290,21 +337,13 @@ class PosService {
     final uri = Uri.parse('$baseUrl/pos/products')
         .replace(queryParameters: query);
     if ((preferCache || ApiClient.offline.value) && pricingBranchId != null) {
-      final store = ApiClient.offlineStore;
-      final exact = await store?.cached(uri);
-      if (exact == null) {
-        final shared = await store?.cached(
-          _pricingSnapshot(branchId, pricingBranchId),
-        );
-        if (shared != null && store != null) {
-          await store.cache(uri, shared['body'] as String);
-        }
-      }
+      await _useNewestCopy(uri, branchId, pricingBranchId);
     }
     final response = await ApiClient.get(
       uri,
       cacheForOffline: true,
       preferCache: preferCache,
+      savedCopyTimeout: savedCopyTimeout,
     );
     final data = await ApiException.decodeAsync(response);
     lastFetchOffline = response.headers['x-wasla-offline'] == 'true';
@@ -360,7 +399,11 @@ class PosService {
           _freshCatalogUri = null;
           continue;
         }
-        final response = await ApiClient.get(uri, cacheForOffline: true);
+        final response = await ApiClient.get(
+          uri,
+          cacheForOffline: true,
+          savedCopyTimeout: catalogWait,
+        );
         if (response.statusCode == 200 &&
             response.headers['x-wasla-offline'] != 'true' &&
             (await ApiException.decodeAsync(response))['categories'] is List &&

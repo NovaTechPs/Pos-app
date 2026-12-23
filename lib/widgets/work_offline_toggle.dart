@@ -53,7 +53,7 @@ class WorkOfflineToggle extends StatelessWidget {
     );
   }
 
-  /// Last chance to reach the server: the latest invoices, the manager's code for opening
+  /// Last chance to reach the server: the products, the latest invoices, the manager's code for opening
   /// them, and the management pages. Working offline starts even if some of it fails.
   static Future<void> _refreshDeviceCopies() async {
     final branch = SaleData.id(ApiClient.user?['branch_id']);
@@ -66,7 +66,15 @@ class WorkOfflineToggle extends StatelessWidget {
       }
     }
 
+    // The catalog is large and may take longer, but only when the server answers at all.
+    Future<void> keepCatalog(int branch) async {
+      if (await ApiClient.reachServer(branch)) {
+        await PosService.keepCatalogForOffline(branch);
+      }
+    }
+
     await Future.wait([
+      if (branch != null) keepCatalog(branch),
       if (user != null) attempt(() => InvoicePin.refresh(user)),
       if (branch != null)
         attempt(() => PosService().downloadRecentInvoices(branch)),

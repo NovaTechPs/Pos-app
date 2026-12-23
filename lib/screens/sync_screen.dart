@@ -19,6 +19,7 @@ import '../services/dashboard_service.dart';
 import '../services/report_center_service.dart';
 import '../services/sales_history_service.dart';
 import '../services/visit_service.dart';
+import '../services/wholesale_service.dart';
 
 class SyncScreen extends StatefulWidget {
   const SyncScreen({super.key});
@@ -118,7 +119,10 @@ class _SyncScreenState extends State<SyncScreen> {
       final customers = CustomerService();
       final shifts = ShiftService();
       final results = await Future.wait<dynamic>([
-        products.fetchCategories(_branchId),
+        products.fetchCategories(
+          _branchId,
+          savedCopyTimeout: PosService.catalogWait,
+        ),
         customers.fetchCustomers(),
         shifts.fetchActiveShift(_branchId),
       ]);
@@ -161,6 +165,10 @@ class _SyncScreenState extends State<SyncScreen> {
       // the server does not have, is skipped.
       await Future.wait([
         for (final page in <Future<Object?> Function()>[
+          () => WholesaleService().fetchProducts(
+            _branchId,
+            savedCopyTimeout: PosService.catalogWait,
+          ),
           () => DashboardService().fetchSummary(_branchId),
           () => const ReportCenterService().index(),
           () => VisitService().fetch(DateTime.now()),
