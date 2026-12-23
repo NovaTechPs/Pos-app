@@ -804,18 +804,28 @@ void main() {
         find.byKey(const ValueKey('sidebar-إعدادات الطابعات')),
         findsNothing,
       );
-      await tester.tap(
-        find.byKey(const ValueKey('sidebar-group-المتجر والأدوات')),
+      final tools = find.byKey(
+        const ValueKey('sidebar-group-المتجر والأدوات'),
       );
+      await tester.ensureVisible(tools);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('sidebar-group-الفواتير')));
+      await tester.tap(tools);
+      await tester.pumpAndSettle();
+      final invoices = find.byKey(const ValueKey('sidebar-group-الفواتير'));
+      await tester.ensureVisible(invoices);
+      await tester.pumpAndSettle();
+      await tester.tap(invoices);
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('sidebar-فاتورة مشتريات')),
         findsNothing,
       );
 
-      await tester.tap(find.byKey(const ValueKey('sidebar-إعدادات الطابعات')));
+      // The sections are more than fit: the last ones are scrolled to.
+      final printers = find.byKey(const ValueKey('sidebar-إعدادات الطابعات'));
+      await tester.ensureVisible(printers);
+      await tester.pumpAndSettle();
+      await tester.tap(printers);
       // The printer screen keeps a spinner running while it looks for printers.
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(PrinterSettingsScreen), findsOneWidget);
@@ -2594,6 +2604,10 @@ void main() {
           }, 201);
         },
       );
+      // Signed in here, not by whichever test ran before: only a signed-in device remembers
+      // that it has just reached the server.
+      await ApiClient.initialize();
+      await ApiClient.saveSession(token: 'token-1', session: {'user': user});
       await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
       await tester.pumpAndSettle();
       final initialReads = reads;

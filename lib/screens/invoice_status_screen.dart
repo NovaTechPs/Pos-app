@@ -115,6 +115,13 @@ class _InvoiceStatusScreenState extends State<InvoiceStatusScreen> {
           (record['payload'] as Map?)?['type'] == 'debit'
               ? 'إشعار مدين'
               : 'إشعار دائن',
+        'employee-tasks' => 'مهمة جديدة',
+        final String path when path.startsWith('employee-tasks/') =>
+          path.endsWith('/status') ? 'حالة مهمة' : 'خطوة مهمة',
+        'payroll/adjustments' =>
+          (record['payload'] as Map?)?['kind'] == 'bonus'
+              ? 'مكافأة موظف'
+              : 'خصم على موظف',
         'offers' => 'عرض جديد',
         final String path when path.startsWith('offers/') => 'تعديل عرض',
         'stock/transfers' => 'طلب تحويل مخزون',

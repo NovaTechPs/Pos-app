@@ -5,7 +5,7 @@ import '../models/sale_data.dart';
 /// Shown for a change that waits on this device until the server can be reached.
 const keptOnDevice = 'حُفظ على الجهاز، ويُرسل إلى الخادم تلقائياً عند الاتصال.';
 
-/// One field of [showRecordForm]: text, a number, a date or a choice.
+/// One field of [showRecordForm]: text, a number, a date, a choice, or with [many] several.
 class RecordField {
   const RecordField(
     this.name,
@@ -17,13 +17,22 @@ class RecordField {
     this.max,
     this.date = false,
     this.options,
+    this.many = false,
+    this.lines = 1,
+    this.shownIf,
   });
 
   final String name, label;
   final Object? initial;
-  final bool required, number, positive, date;
+  final bool required, number, positive, date, many;
+
+  /// The height of a text field; above one, Enter starts a new line.
+  final int lines;
   final double? max;
   final Map<Object, String>? options;
+
+  /// Shows the field only while this holds for the choices made; its value is sent anyway.
+  final bool Function(Map<String, dynamic> choices)? shownIf;
 }
 
 /// Asks for [fields] and hands them to [save]. The dialog closes with true only once [save]
@@ -136,6 +145,31 @@ class _RecordFormState extends State<_RecordForm> {
 
   Widget _input(RecordField field) {
     final options = field.options;
+    if (options != null && field.many) {
+      final chosen = {...?_choices[field.name] as Iterable?};
+      return InputDecorator(
+        decoration: InputDecoration(labelText: field.label),
+        child: Wrap(
+          spacing: 6,
+          children: [
+            for (final option in options.entries)
+              FilterChip(
+                label: Text(option.value),
+                selected: chosen.contains(option.key),
+                onSelected: _saving
+                    ? null
+                    : (on) => setState(
+                        () => _choices[field.name] = [
+                          for (final key in options.keys)
+                            if (key == option.key ? on : chosen.contains(key))
+                              key,
+                        ],
+                      ),
+              ),
+          ],
+        ),
+      );
+    }
     if (options != null) {
       return DropdownButtonFormField<Object>(
         key: Key('field-${field.name}'),
@@ -148,7 +182,9 @@ class _RecordFormState extends State<_RecordForm> {
         ],
         validator: (value) =>
             field.required && value == null ? 'حقل مطلوب' : null,
-        onChanged: _saving ? null : (value) => _choices[field.name] = value,
+        onChanged: _saving
+            ? null
+            : (value) => setState(() => _choices[field.name] = value),
       );
     }
     return TextFormField(
@@ -157,6 +193,8 @@ class _RecordFormState extends State<_RecordForm> {
       enabled: !_saving,
       readOnly: field.date,
       onTap: field.date ? () => _pickDate(field) : null,
+      minLines: field.lines > 1 ? field.lines : null,
+      maxLines: field.lines > 1 ? field.lines + 4 : 1,
       keyboardType: field.number
           ? const TextInputType.numberWithOptions(decimal: true)
           : null,
@@ -190,10 +228,11 @@ class _RecordFormState extends State<_RecordForm> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (final field in widget.fields)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: _input(field),
-                  ),
+                  if (field.shownIf?.call(_choices) ?? true)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: _input(field),
+                    ),
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),

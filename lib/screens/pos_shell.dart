@@ -10,6 +10,7 @@ import '../widgets/sync_status_button.dart';
 import '../widgets/desktop_pos_viewport.dart';
 import 'dashboard_screen.dart';
 import 'employee_screen.dart';
+import 'payroll_screen.dart';
 import 'pos_screen.dart';
 import 'purchase_screen.dart';
 import 'sales_invoice_screen.dart';
@@ -28,6 +29,8 @@ import 'reports_screen.dart';
 import 'barcode_labels_screen.dart';
 import 'account_notes_screen.dart';
 import 'daily_settlement_screen.dart';
+import 'deleted_invoices_screen.dart';
+import 'employee_tasks_screen.dart';
 import 'employees_screen.dart';
 import 'exchange_rates_screen.dart';
 import 'purchase_returns_screen.dart';
@@ -233,7 +236,10 @@ class _PosShellState extends State<PosShell> {
           'إشعارات دائن ومدين': const AccountNotesScreen(),
           'التسوية اليومية': DailySettlementScreen(user: widget.user),
           'أسعار الصرف': const ExchangeRatesScreen(),
+          'الفواتير المحذوفة': const DeletedInvoicesScreen(),
           'الموظفون': EmployeesScreen(user: widget.user),
+          'الرواتب': const PayrollScreen(),
+          'المهام': const EmployeeTasksScreen(),
           _updates: const UpdateScreen(),
         }
       : {
@@ -277,7 +283,10 @@ class _PosShellState extends State<PosShell> {
           'إشعارات دائن ومدين': const AccountNotesScreen(),
           'التسوية اليومية': DailySettlementScreen(user: widget.user),
           'أسعار الصرف': const ExchangeRatesScreen(),
+          'الفواتير المحذوفة': const DeletedInvoicesScreen(),
           'الموظفون': EmployeesScreen(user: widget.user),
+          'الرواتب': const PayrollScreen(),
+          'المهام': const EmployeeTasksScreen(),
           _updates: const UpdateScreen(),
         };
 
@@ -767,6 +776,7 @@ class _PosShellState extends State<PosShell> {
         ('فاتورة مشتريات', Icons.download_outlined),
         ('مردود المشتريات', Icons.upload_outlined),
         ('سجل الفواتير', Icons.history),
+        ('الفواتير المحذوفة', Icons.delete_sweep_outlined),
       ],
     ),
     (
@@ -782,6 +792,8 @@ class _PosShellState extends State<PosShell> {
         ('التسوية اليومية', Icons.account_balance_wallet_outlined),
         ('أسعار الصرف', Icons.currency_exchange),
         ('الموظفون', Icons.groups_outlined),
+        ('الرواتب', Icons.request_quote_outlined),
+        ('المهام', Icons.task_alt),
         ('شؤون الموظف', Icons.badge_outlined),
       ],
     ),

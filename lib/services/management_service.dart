@@ -8,6 +8,7 @@ import 'api_client.dart';
 import 'api_config.dart';
 import 'api_exception.dart';
 import 'offline_action.dart';
+import 'office_service.dart';
 import 'saved_copy.dart';
 import 'stock_service.dart';
 import 'sync_service.dart';
@@ -98,6 +99,7 @@ class ManagementService {
       () => attendance(1),
       () => advances(1),
       const StockService().categories,
+      ...const OfficeService().firstPages(),
       ...const AccountsService().firstPages(
         SaleData.id(ApiClient.user?['branch_id']),
       ),
