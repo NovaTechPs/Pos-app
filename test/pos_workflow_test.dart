@@ -804,18 +804,28 @@ void main() {
         find.byKey(const ValueKey('sidebar-إعدادات الطابعات')),
         findsNothing,
       );
-      await tester.tap(
-        find.byKey(const ValueKey('sidebar-group-المتجر والأدوات')),
+      final tools = find.byKey(
+        const ValueKey('sidebar-group-المتجر والأدوات'),
       );
+      await tester.ensureVisible(tools);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('sidebar-group-الفواتير')));
+      await tester.tap(tools);
+      await tester.pumpAndSettle();
+      final invoices = find.byKey(const ValueKey('sidebar-group-الفواتير'));
+      await tester.ensureVisible(invoices);
+      await tester.pumpAndSettle();
+      await tester.tap(invoices);
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('sidebar-فاتورة مشتريات')),
         findsNothing,
       );
 
-      await tester.tap(find.byKey(const ValueKey('sidebar-إعدادات الطابعات')));
+      // The sections are more than fit: the last ones are scrolled to.
+      final printers = find.byKey(const ValueKey('sidebar-إعدادات الطابعات'));
+      await tester.ensureVisible(printers);
+      await tester.pumpAndSettle();
+      await tester.tap(printers);
       // The printer screen keeps a spinner running while it looks for printers.
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(PrinterSettingsScreen), findsOneWidget);
@@ -859,7 +869,7 @@ void main() {
   );
 
   testDesktopWidgets(
-    '«العمل بدون إنترنت» is in the user menu and, on narrow screens like phones, the top bar',
+    'the «أونلاين / أوفلاين» switch is above every screen, and «العمل بدون إنترنت» in the user menu',
     (tester) async {
       addTearDown(() => ApiClient.workOffline.value = false);
       addTearDown(() => ApiClient.offline.value = false);
@@ -870,7 +880,10 @@ void main() {
       mockServer();
       await tester.pumpWidget(const MaterialApp(home: PosShell(user: user)));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('work-offline-toggle')), findsNothing);
+      final toggle = find.byKey(const Key('work-offline-toggle'));
+      bool online() => tester.widget<Switch>(toggle).value;
+      expect(online(), isTrue);
+      expect(find.text('أونلاين'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('user-menu')));
       await tester.pumpAndSettle();
@@ -879,23 +892,22 @@ void main() {
       expect(ApiClient.workOffline.value, isTrue);
       expect(ApiClient.offline.value, isTrue);
       expect(find.textContaining('العمل بدون إنترنت مفعّل'), findsOneWidget);
+      expect(online(), isFalse);
+      expect(find.text('أوفلاين'), findsOneWidget);
 
-      // Phones and narrow windows have no user menu: a top-bar button instead.
+      // The same switch on narrow windows and phones.
+      for (final size in const [Size(900, 800), Size(360, 740)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(toggle, findsOneWidget);
+        expect(online(), isFalse);
+      }
       tester.view.physicalSize = const Size(900, 800);
       await tester.pumpAndSettle();
-      final toggle = find.byKey(const Key('work-offline-toggle'));
-      expect(toggle, findsOneWidget);
-      expect(
-        find.descendant(of: toggle, matching: find.byIcon(Icons.wifi_off)),
-        findsOneWidget,
-      );
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(ApiClient.workOffline.value, isFalse);
-      expect(
-        find.descendant(of: toggle, matching: find.byIcon(Icons.wifi)),
-        findsOneWidget,
-      );
+      expect(online(), isTrue);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2592,6 +2604,10 @@ void main() {
           }, 201);
         },
       );
+      // Signed in here, not by whichever test ran before: only a signed-in device remembers
+      // that it has just reached the server.
+      await ApiClient.initialize();
+      await ApiClient.saveSession(token: 'token-1', session: {'user': user});
       await tester.pumpWidget(const MaterialApp(home: PosScreen(user: user)));
       await tester.pumpAndSettle();
       final initialReads = reads;

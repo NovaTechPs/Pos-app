@@ -16,7 +16,11 @@ class CustomerPicker extends StatelessWidget {
     this.appearance,
     this.webDialog = false,
     this.clearable = false,
+    this.allowNone = true,
   });
+
+  /// Offers «عميل نقدي» (no customer) in the plain search dialog; off where an account is required.
+  final bool allowNone;
 
   /// Shows an ✕ next to a picked customer that returns the sale to [placeholder] (cash).
   final bool clearable;
@@ -111,10 +115,11 @@ class CustomerPicker extends StatelessWidget {
                           style: TextStyle(fontSize: 12),
                         ),
                       ),
-                    ListTile(
-                      title: const Text('عميل نقدي'),
-                      onTap: () => Navigator.pop(context, 0),
-                    ),
+                    if (allowNone)
+                      ListTile(
+                        title: const Text('عميل نقدي'),
+                        onTap: () => Navigator.pop(context, 0),
+                      ),
                     Expanded(
                       child: ListView.builder(
                         itemExtent: 56,

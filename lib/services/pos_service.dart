@@ -277,6 +277,17 @@ class PosService {
   /// How long a refresh behind the screen waits for the whole catalog (several megabytes).
   static const catalogWait = Duration(seconds: 60);
 
+  /// Downloads the products of the POS and of the sales invoices, so that working offline
+  /// finds every item the server has now. What cannot be read keeps its earlier copy.
+  static Future<void> keepCatalogForOffline(int branchId) => Future.wait([
+    for (final path in ['pos/products', 'wholesale/products'])
+      ApiClient.get(
+        Uri.parse('$baseUrl/$path?branch_id=$branchId'),
+        cacheForOffline: true,
+        timeout: catalogWait,
+      ).then<void>((_) {}, onError: (Object _) {}),
+  ]);
+
   /// The branch's prices serve every customer, so the newest copy of the catalog is used: a
   /// customer's own copy may date from their last visit and miss the items added since.
   Future<void> _useNewestCopy(

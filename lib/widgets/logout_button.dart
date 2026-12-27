@@ -5,7 +5,10 @@ import '../screens/login_screen.dart';
 import '../services/auth_service.dart';
 
 class LogoutButton extends StatefulWidget {
-  const LogoutButton({super.key});
+  const LogoutButton({super.key, this.compact = false});
+
+  /// Phones: the icon alone, leaving the bar's width to the tabs.
+  final bool compact;
 
   static Future<void> logout(BuildContext context) async {
     try {
@@ -41,15 +44,21 @@ class _LogoutButtonState extends State<LogoutButton> {
   }
 
   @override
-  Widget build(BuildContext context) => TextButton.icon(
-    onPressed: _busy ? null : _logout,
-    icon: _busy
+  Widget build(BuildContext context) {
+    final icon = _busy
         ? const SizedBox(
             width: 18,
             height: 18,
             child: CircularProgressIndicator(strokeWidth: 2),
           )
-        : const Icon(Icons.logout_rounded),
-    label: const Text('تسجيل الخروج'),
-  );
+        : const Icon(Icons.logout_rounded);
+    final onPressed = _busy ? null : _logout;
+    return widget.compact
+        ? IconButton(tooltip: 'تسجيل الخروج', onPressed: onPressed, icon: icon)
+        : TextButton.icon(
+            onPressed: onPressed,
+            icon: icon,
+            label: const Text('تسجيل الخروج'),
+          );
+  }
 }

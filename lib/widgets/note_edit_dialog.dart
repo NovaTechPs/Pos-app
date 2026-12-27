@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../models/sale_data.dart';
 import '../services/note_edit_service.dart';
+import 'customer_picker.dart';
 
 /// Opens a saved debit or credit note to change; true when it was saved.
 Future<bool> showNoteEditor(
@@ -30,6 +32,25 @@ class _NoteEditDialogState extends State<_NoteEditDialog> {
   final _amount = TextEditingController();
   final _notes = TextEditingController();
   DateTime _date = DateTime.now();
+  int? _party;
+  List<dynamic> _parties = const [];
+
+  /// The account the note is on now; null from a server that does not change it yet.
+  int? get _savedParty => SaleData.id(_note?['party_id']);
+
+  Future<List<dynamic>> _loadParties() async {
+    final parties = await widget.service.parties();
+    // The note's own account may be stopped, so the list leaves it out.
+    final rows = [
+      if (!parties.any((row) => SaleData.id((row as Map)['id']) == _savedParty))
+        ..._parties.where(
+          (row) => SaleData.id((row as Map)['id']) == _savedParty,
+        ),
+      ...parties,
+    ];
+    if (mounted) setState(() => _parties = rows);
+    return rows;
+  }
 
   @override
   void initState() {
@@ -61,6 +82,10 @@ class _NoteEditDialogState extends State<_NoteEditDialog> {
       if (!mounted) return;
       setState(() {
         _note = note;
+        _party = _savedParty;
+        _parties = [
+          if (_party != null) {'id': _party, 'name': note['party'] ?? '—'},
+        ];
         _amount.text = _trim(num.tryParse('${note['amount']}') ?? 0);
         _notes.text = '${note['notes'] ?? ''}';
         _date = DateTime.tryParse('${note['note_date']}') ?? DateTime.now();
@@ -92,11 +117,11 @@ class _NoteEditDialogState extends State<_NoteEditDialog> {
         amount: amount,
         date: _dateText,
         notes: _notes.text,
+        partyId: _party == _savedParty ? null : _party,
       );
       if (!mounted) return;
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(message)));
       Navigator.pop(context, true);
     } catch (error) {
       if (mounted) setState(() => _error = 'تعذر حفظ الإشعار: $error');
@@ -131,7 +156,19 @@ class _NoteEditDialogState extends State<_NoteEditDialog> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (note != null) ...[
-                        Text('الطرف: ${note['party'] ?? '—'}'),
+                        if (editable && _savedParty != null)
+                          CustomerPicker(
+                            key: const Key('note-party'),
+                            label: 'الزبون أو المورد',
+                            customers: _parties,
+                            value: _party,
+                            allowNone: false,
+                            onRefresh: _loadParties,
+                            onChanged: (party) =>
+                                setState(() => _party = party),
+                          )
+                        else
+                          Text('الطرف: ${note['party'] ?? '—'}'),
                         if (!editable && note['refusal'] != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 6),

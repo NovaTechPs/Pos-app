@@ -33,6 +33,7 @@ class _FakeNotes extends NoteEditService {
     required double amount,
     required String date,
     required String notes,
+    int? partyId,
   }) async {
     saved.add(amount);
     return ('تم تعديل إشعار مدين رقم DN-000004.', await fetch(id));

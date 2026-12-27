@@ -275,8 +275,9 @@ void main() {
       expect(find.byType(WholesaleScreen), findsNothing);
       await tester.tap(find.text('فتح قسم'));
       await tester.pumpAndSettle();
-      // Seven departments (with «طلبية جديدة» and «الطلبيات») and the updates page.
-      expect(find.byType(PopupMenuItem<String>), findsNWidgets(8));
+      // Seven departments (with «طلبية جديدة» and «الطلبيات»), the eighteen management pages
+      // and the updates page.
+      expect(find.byType(PopupMenuItem<String>), findsNWidgets(26));
       expect(find.text('التحديثات'), findsWidgets);
       // In the menu and among the home page sections.
       expect(find.text('التقارير'), findsNWidgets(2));

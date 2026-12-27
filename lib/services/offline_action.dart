@@ -19,6 +19,8 @@ class OfflineAction {
   /// [order] is what the screens and the sync log show until the server answers. [after] names
   /// the kept operations this one must not overtake: while one waits, this one waits behind it.
   /// [online] replaces the direct request; it must be safe to repeat through [endpoint].
+  /// [put] sends a PUT; kept, it goes with the other operations as a POST naming that method.
+  /// [directPayload] is what the direct request carries when the kept one says less, or more.
   static Future<Map<String, dynamic>?> send({
     required String endpoint,
     required String resultKey,
@@ -27,6 +29,8 @@ class OfflineAction {
     String? customerName,
     bool Function(Map<String, dynamic> record)? after,
     Future<Map<String, dynamic>> Function()? online,
+    bool put = false,
+    Map<String, dynamic>? directPayload,
   }) async {
     final branch =
         SaleData.id(payload['branch_id']) ??
@@ -41,7 +45,7 @@ class OfflineAction {
       operationUuid: uuid,
       endpoint: endpoint,
       resultKey: resultKey,
-      payload: body,
+      payload: {...body, if (put) '_method': 'PUT'},
       order: order,
       customerName: customerName,
       status: status,
@@ -62,9 +66,13 @@ class OfflineAction {
     try {
       if (online != null) return await online();
       return await ApiException.decodeAsync(
-        await ApiClient.post(
+        await (put ? ApiClient.put : ApiClient.post)(
           Uri.parse('${ApiConfig.baseUrl}/$endpoint'),
-          body: {...body, if (canKeep) 'operation_uuid': uuid},
+          body: {
+            ...directPayload ?? payload,
+            'branch_id': ?branch,
+            if (canKeep) 'operation_uuid': uuid,
+          },
         ),
       );
     } on Exception catch (error) {

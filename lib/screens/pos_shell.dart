@@ -10,6 +10,7 @@ import '../widgets/sync_status_button.dart';
 import '../widgets/desktop_pos_viewport.dart';
 import 'dashboard_screen.dart';
 import 'employee_screen.dart';
+import 'payroll_screen.dart';
 import 'pos_screen.dart';
 import 'purchase_screen.dart';
 import 'sales_invoice_screen.dart';
@@ -26,6 +27,22 @@ import 'update_screen.dart';
 import 'printer_settings_screen.dart';
 import 'reports_screen.dart';
 import 'barcode_labels_screen.dart';
+import 'account_notes_screen.dart';
+import 'daily_settlement_screen.dart';
+import 'deleted_invoices_screen.dart';
+import 'employee_tasks_screen.dart';
+import 'employees_screen.dart';
+import 'exchange_rates_screen.dart';
+import 'purchase_returns_screen.dart';
+import 'parties_screen.dart';
+import 'categories_screen.dart';
+import 'products_screen.dart';
+import 'offers_screen.dart';
+import 'stock_counts_screen.dart';
+import 'stock_movements_screen.dart';
+import 'stock_vouchers_screen.dart';
+import 'stock_transfers_screen.dart';
+import 'vouchers_screen.dart';
 
 /// Keeps each department's navigation and form state alive while switching tabs.
 class PosShell extends StatefulWidget {
@@ -205,6 +222,24 @@ class _PosShellState extends State<PosShell> {
           ),
           'حالة الفواتير': const InvoiceStatusScreen(),
           'التقارير': ReportsScreen(user: widget.user),
+          'الزبائن': PartiesScreen(user: widget.user),
+          'الموردون': PartiesScreen(user: widget.user, suppliers: true),
+          'المنتجات': ProductsScreen(user: widget.user),
+          'التصنيفات': const CategoriesScreen(),
+          'العروض': OffersScreen(user: widget.user),
+          'الجرد': StockCountsScreen(user: widget.user),
+          'سندات المخزون': StockVouchersScreen(user: widget.user),
+          'حركات المخزون': StockMovementsScreen(user: widget.user),
+          'تحويلات المخزون': StockTransfersScreen(user: widget.user),
+          'سجل السندات': const VouchersScreen(),
+          'مردود المشتريات': PurchaseReturnsScreen(user: widget.user),
+          'إشعارات دائن ومدين': const AccountNotesScreen(),
+          'التسوية اليومية': DailySettlementScreen(user: widget.user),
+          'أسعار الصرف': const ExchangeRatesScreen(),
+          'الفواتير المحذوفة': const DeletedInvoicesScreen(),
+          'الموظفون': EmployeesScreen(user: widget.user),
+          'الرواتب': const PayrollScreen(),
+          'المهام': const EmployeeTasksScreen(),
           _updates: const UpdateScreen(),
         }
       : {
@@ -234,6 +269,24 @@ class _PosShellState extends State<PosShell> {
               user: widget.user,
               initialProfile: ApiClient.session ?? {},
             ),
+          'الزبائن': PartiesScreen(user: widget.user),
+          'الموردون': PartiesScreen(user: widget.user, suppliers: true),
+          'المنتجات': ProductsScreen(user: widget.user),
+          'التصنيفات': const CategoriesScreen(),
+          'العروض': OffersScreen(user: widget.user),
+          'الجرد': StockCountsScreen(user: widget.user),
+          'سندات المخزون': StockVouchersScreen(user: widget.user),
+          'حركات المخزون': StockMovementsScreen(user: widget.user),
+          'تحويلات المخزون': StockTransfersScreen(user: widget.user),
+          'سجل السندات': const VouchersScreen(),
+          'مردود المشتريات': PurchaseReturnsScreen(user: widget.user),
+          'إشعارات دائن ومدين': const AccountNotesScreen(),
+          'التسوية اليومية': DailySettlementScreen(user: widget.user),
+          'أسعار الصرف': const ExchangeRatesScreen(),
+          'الفواتير المحذوفة': const DeletedInvoicesScreen(),
+          'الموظفون': EmployeesScreen(user: widget.user),
+          'الرواتب': const PayrollScreen(),
+          'المهام': const EmployeeTasksScreen(),
           _updates: const UpdateScreen(),
         };
 
@@ -589,12 +642,16 @@ class _PosShellState extends State<PosShell> {
                                     ),
                                   ),
                                 ),
+                                WorkOfflineToggle(
+                                  compact:
+                                      MediaQuery.sizeOf(context).width < 600,
+                                ),
                                 if (_isAndroid ||
-                                    MediaQuery.sizeOf(context).width <
-                                        1050) ...[
-                                  const WorkOfflineToggle(),
-                                  const LogoutButton(),
-                                ],
+                                    MediaQuery.sizeOf(context).width < 1050)
+                                  LogoutButton(
+                                    compact:
+                                        MediaQuery.sizeOf(context).width < 600,
+                                  ),
                                 // On every screen: green when everything reached the server, red otherwise.
                                 SyncStatusButton(
                                   onPressed: () => open(
@@ -686,12 +743,25 @@ class _PosShellState extends State<PosShell> {
     (
       'الزباين والموردون',
       Icons.people_alt_outlined,
-      [('قائمة الزيارات', Icons.map_outlined)],
+      [
+        ('الزبائن', Icons.people_alt_outlined),
+        ('الموردون', Icons.factory_outlined),
+        ('قائمة الزيارات', Icons.map_outlined),
+      ],
     ),
     (
       'المخزون والمنتجات',
       Icons.inventory_2_outlined,
-      [('طباعة الباركود', Icons.qr_code_2)],
+      [
+        ('المنتجات', Icons.inventory_2_outlined),
+        ('التصنيفات', Icons.category_outlined),
+        ('العروض', Icons.local_offer_outlined),
+        ('الجرد', Icons.fact_check_outlined),
+        ('سندات المخزون', Icons.move_to_inbox_outlined),
+        ('حركات المخزون', Icons.timeline),
+        ('تحويلات المخزون', Icons.swap_horiz),
+        ('طباعة الباركود', Icons.qr_code_2),
+      ],
     ),
     (
       'الفواتير',
@@ -704,7 +774,9 @@ class _PosShellState extends State<PosShell> {
         ('مبيعات الجملة', Icons.local_shipping_outlined),
         ('مرتجعات المبيعات', Icons.undo_rounded),
         ('فاتورة مشتريات', Icons.download_outlined),
+        ('مردود المشتريات', Icons.upload_outlined),
         ('سجل الفواتير', Icons.history),
+        ('الفواتير المحذوفة', Icons.delete_sweep_outlined),
       ],
     ),
     (
@@ -715,6 +787,13 @@ class _PosShellState extends State<PosShell> {
         ('سند قبض مستقل', Icons.receipt_long_outlined),
         ('سند دفع', Icons.payments_outlined),
         ('سند صرف', Icons.money_off_outlined),
+        ('سجل السندات', Icons.list_alt_outlined),
+        ('إشعارات دائن ومدين', Icons.note_alt_outlined),
+        ('التسوية اليومية', Icons.account_balance_wallet_outlined),
+        ('أسعار الصرف', Icons.currency_exchange),
+        ('الموظفون', Icons.groups_outlined),
+        ('الرواتب', Icons.request_quote_outlined),
+        ('المهام', Icons.task_alt),
         ('شؤون الموظف', Icons.badge_outlined),
       ],
     ),
