@@ -726,7 +726,11 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       await SyncService.synchronizeAutomatically();
       if (!mounted || token != ApiClient.token) return;
       final results = await Future.wait<dynamic>([
-        service.fetchCategories(_branchId, customerId: customerId),
+        service.fetchCategories(
+          _branchId,
+          customerId: customerId,
+          savedCopyTimeout: PosService.catalogWait,
+        ),
         _customerService.fetchCustomers(),
         _shiftService.fetchActiveShift(_branchId),
       ]);

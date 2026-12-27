@@ -281,6 +281,84 @@ void main() {
     },
   );
 
+  http.Response named(String name) => response({
+    'categories': [
+      {
+        'id': 1,
+        'products': [
+          {'id': 2, 'name': name},
+        ],
+      },
+    ],
+  });
+
+  test('an old customer copy does not hide newer products offline', () async {
+    ApiClient.client = MockClient((_) async => named('قديم'));
+    await PosService().fetchCategories(1, customerId: 5);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    ApiClient.client = MockClient((_) async => named('طنجرة'));
+    await PosService().fetchCategories(1);
+    final newest = await ApiClient.offlineStore!.savedAt(
+      Uri.parse('${ApiConfig.baseUrl}/pos/products?branch_id=1'),
+    );
+    ApiClient.offline.value = true;
+    final offline = await PosService().fetchCategories(
+      1,
+      customerId: 5,
+      pricingBranchId: 1,
+      preferCache: true,
+    );
+    expect(offline.first['products'][0]['name'], 'طنجرة');
+    // The copy keeps the date of the download, not of the copying.
+    expect(
+      await ApiClient.offlineStore!.savedAt(
+        Uri.parse(
+          '${ApiConfig.baseUrl}/pos/products?branch_id=1&customer_id=5',
+        ),
+      ),
+      newest,
+    );
+  });
+
+  test('one download is never copied over itself on the next start', () async {
+    ApiClient.client = MockClient((_) async => named('طنجرة'));
+    final service = PosService();
+    await service.fetchCategories(1);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await service.prepareOfflineCustomerPricing(1, []);
+    final store = ApiClient.offlineStore!;
+    final branch = await store.savedAt(
+      Uri.parse('${ApiConfig.baseUrl}/pos/products?branch_id=1'),
+    );
+    expect(branch, isNotNull);
+    expect(
+      await store.savedAt(
+        Uri.parse(
+          '${ApiConfig.baseUrl}/pos/offline-pricing?branch_id=1&pricing_branch_id=1',
+        ),
+      ),
+      branch,
+    );
+  });
+
+  test('a download slower than the wait still renews the saved copy', () async {
+    ApiClient.client = MockClient((_) async => named('قديم'));
+    await ApiClient.get(catalog, cacheForOffline: true);
+    ApiClient.client = MockClient((_) async {
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      return named('طنجرة');
+    });
+    final shown = await ApiClient.get(
+      catalog,
+      cacheForOffline: true,
+      savedCopyTimeout: const Duration(milliseconds: 10),
+    );
+    expect(shown.body, contains('قديم'));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    final saved = await ApiClient.offlineStore!.cached(catalog);
+    expect(saved!['body'], contains('طنجرة'));
+  });
+
   test('cached catalog survives restart and transport failure', () async {
     final savedToken = ApiClient.token;
     final savedUser = ApiClient.user;

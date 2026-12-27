@@ -274,11 +274,47 @@ class PosService {
     ApiException.decode(response);
   }
 
+  /// How long a refresh behind the screen waits for the whole catalog (several megabytes).
+  static const catalogWait = Duration(seconds: 60);
+
+  /// The branch's prices serve every customer, so the newest copy of the catalog is used: a
+  /// customer's own copy may date from their last visit and miss the items added since.
+  Future<void> _useNewestCopy(
+    Uri uri,
+    int branchId,
+    int pricingBranchId,
+  ) async {
+    final store = ApiClient.offlineStore;
+    if (store == null) return;
+    var newest = uri;
+    var newestAt = await store.savedAt(uri);
+    for (final other in [
+      _pricingSnapshot(branchId, pricingBranchId),
+      if (pricingBranchId == branchId)
+        Uri.parse('$baseUrl/pos/products?branch_id=$branchId'),
+    ]) {
+      final at = await store.savedAt(other);
+      if (at != null && (newestAt == null || at.isAfter(newestAt))) {
+        newest = other;
+        newestAt = at;
+      }
+    }
+    if (newest == uri) return;
+    final copy = await store.cached(newest);
+    if (copy == null) return;
+    await store.cache(
+      uri,
+      copy['body'] as String,
+      savedAt: copy['saved_at'] as String?,
+    );
+  }
+
   Future<List<dynamic>> fetchCategories(
     int branchId, {
     int? customerId,
     bool preferCache = false,
     int? pricingBranchId,
+    Duration? savedCopyTimeout,
   }) async {
     _freshCatalogUri = null;
     _freshCatalogBody = null;
@@ -290,21 +326,13 @@ class PosService {
     final uri = Uri.parse('$baseUrl/pos/products')
         .replace(queryParameters: query);
     if ((preferCache || ApiClient.offline.value) && pricingBranchId != null) {
-      final store = ApiClient.offlineStore;
-      final exact = await store?.cached(uri);
-      if (exact == null) {
-        final shared = await store?.cached(
-          _pricingSnapshot(branchId, pricingBranchId),
-        );
-        if (shared != null && store != null) {
-          await store.cache(uri, shared['body'] as String);
-        }
-      }
+      await _useNewestCopy(uri, branchId, pricingBranchId);
     }
     final response = await ApiClient.get(
       uri,
       cacheForOffline: true,
       preferCache: preferCache,
+      savedCopyTimeout: savedCopyTimeout,
     );
     final data = await ApiException.decodeAsync(response);
     lastFetchOffline = response.headers['x-wasla-offline'] == 'true';
@@ -337,6 +365,14 @@ class PosService {
     final token = ApiClient.token;
     final store = ApiClient.offlineStore;
     if (store == null || token == null) return;
+    // Dated as the branch catalog it repeats, so that neither counts as newer than the
+    // other and the whole catalog is not copied again on the next start.
+    Future<void> keep(Uri catalog, int pricingBranchId, String body) async =>
+        store.cache(
+          _pricingSnapshot(branchId, pricingBranchId),
+          body,
+          savedAt: (await store.savedAt(catalog))?.toIso8601String(),
+        );
     // Every customer is priced at the selling branch, so one snapshot serves them all.
     final representatives = <int, int?>{branchId: null};
     for (final entry in representatives.entries) {
@@ -352,23 +388,21 @@ class PosService {
             _freshCatalogToken == token &&
             _freshCatalogUri == uri &&
             _freshCatalogBody != null) {
-          await store.cache(
-            _pricingSnapshot(branchId, entry.key),
-            _freshCatalogBody!,
-          );
+          await keep(uri, entry.key, _freshCatalogBody!);
           _freshCatalogBody = null;
           _freshCatalogUri = null;
           continue;
         }
-        final response = await ApiClient.get(uri, cacheForOffline: true);
+        final response = await ApiClient.get(
+          uri,
+          cacheForOffline: true,
+          savedCopyTimeout: catalogWait,
+        );
         if (response.statusCode == 200 &&
             response.headers['x-wasla-offline'] != 'true' &&
             (await ApiException.decodeAsync(response))['categories'] is List &&
             ApiClient.token == token) {
-          await store.cache(
-            _pricingSnapshot(branchId, entry.key),
-            response.body,
-          );
+          await keep(uri, entry.key, response.body);
         }
       } catch (_) {
         /* Other pricing branches can still be used. */

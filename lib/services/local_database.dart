@@ -96,6 +96,22 @@ class LocalDatabase {
     return rows.isNotEmpty;
   }
 
+  /// When the snapshot was taken, without reading its body; null when there is none.
+  Future<String?> snapshotSavedAt({
+    required String scope,
+    required Uri uri,
+  }) async {
+    final database = await _open();
+    final rows = await database.query(
+      'local_snapshots',
+      columns: const ['saved_at'],
+      where: 'scope = ? AND uri = ?',
+      whereArgs: [scope, uri.toString()],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.single['saved_at']! as String;
+  }
+
   Future<void> deleteSnapshot({required String scope, required Uri uri}) async {
     final database = await _open();
     await database.delete(

@@ -215,6 +215,26 @@ class ApiClient {
     }
   }
 
+  /// The order of the reads kept on the device, so a slow old answer never replaces a newer one.
+  static int _reads = 0;
+  static final _keptReads = <String, int>{};
+
+  static Future<void> _keepRead(
+    OfflineStore store,
+    Uri uri,
+    int read,
+    http.Response response,
+  ) async {
+    final key = '${store.scope}|$uri';
+    if ((_keptReads[key] ?? 0) > read) return;
+    _keptReads[key] = read;
+    try {
+      await store.cache(uri, utf8.decode(response.bodyBytes));
+    } catch (_) {
+      /* Online data remains usable if caching is unavailable. */
+    }
+  }
+
   static Future<http.Response> get(
     Uri uri, {
     Map<String, String>? headers,
@@ -251,20 +271,38 @@ class ApiClient {
         );
       }
     }
+    final read = ++_reads;
     try {
       _refuseWhileWorkingOffline(uri);
+      final request = client.get(
+        uri,
+        headers: {
+          ...?headers,
+          ...await _headers(uri: uri),
+        },
+      );
       final response = await _observe(
-        client
-            .get(
-              uri,
-              headers: {
-                ...?headers,
-                ...await _headers(uri: uri),
-              },
-            )
-            // A full catalog can take longer than a small connectivity probe.
-            // Known-offline startup uses preferCache above without this wait.
-            .timeout(readTimeout),
+        // A full catalog can take longer than a small connectivity probe.
+        // Known-offline startup uses preferCache above without this wait.
+        request.timeout(
+          readTimeout,
+          onTimeout: () {
+            // The screen goes on with its saved copy, but a slow download still
+            // replaces that copy when it ends; otherwise it would never get newer.
+            if (store != null) {
+              unawaited(
+                request.then<void>((late) async {
+                  if (late.statusCode >= 200 &&
+                      late.statusCode < 300 &&
+                      token == requestToken) {
+                    await _keepRead(store, uri, read, late);
+                  }
+                }, onError: (Object _) {}),
+              );
+            }
+            throw TimeoutException('لم يرد الخادم', readTimeout);
+          },
+        ),
       );
       if (response.statusCode >= 200 && response.statusCode < 300) {
         if (requestToken != null &&
@@ -278,13 +316,7 @@ class ApiClient {
               user?['branch_id']?.toString();
           _connectionAge = Stopwatch()..start();
         }
-        if (store != null) {
-          try {
-            await store.cache(uri, utf8.decode(response.bodyBytes));
-          } catch (_) {
-            /* Online data remains usable if caching is unavailable. */
-          }
-        }
+        if (store != null) await _keepRead(store, uri, read, response);
       } else if (token == requestToken) {
         _connectionAge = null;
       }
