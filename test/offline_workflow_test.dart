@@ -312,9 +312,32 @@ void main() {
     // The copy keeps the date of the download, not of the copying.
     expect(
       await ApiClient.offlineStore!.savedAt(
-        Uri.parse('${ApiConfig.baseUrl}/pos/products?branch_id=1&customer_id=5'),
+        Uri.parse(
+          '${ApiConfig.baseUrl}/pos/products?branch_id=1&customer_id=5',
+        ),
       ),
       newest,
+    );
+  });
+
+  test('one download is never copied over itself on the next start', () async {
+    ApiClient.client = MockClient((_) async => named('طنجرة'));
+    final service = PosService();
+    await service.fetchCategories(1);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await service.prepareOfflineCustomerPricing(1, []);
+    final store = ApiClient.offlineStore!;
+    final branch = await store.savedAt(
+      Uri.parse('${ApiConfig.baseUrl}/pos/products?branch_id=1'),
+    );
+    expect(branch, isNotNull);
+    expect(
+      await store.savedAt(
+        Uri.parse(
+          '${ApiConfig.baseUrl}/pos/offline-pricing?branch_id=1&pricing_branch_id=1',
+        ),
+      ),
+      branch,
     );
   });
 

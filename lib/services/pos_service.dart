@@ -376,6 +376,14 @@ class PosService {
     final token = ApiClient.token;
     final store = ApiClient.offlineStore;
     if (store == null || token == null) return;
+    // Dated as the branch catalog it repeats, so that neither counts as newer than the
+    // other and the whole catalog is not copied again on the next start.
+    Future<void> keep(Uri catalog, int pricingBranchId, String body) async =>
+        store.cache(
+          _pricingSnapshot(branchId, pricingBranchId),
+          body,
+          savedAt: (await store.savedAt(catalog))?.toIso8601String(),
+        );
     // Every customer is priced at the selling branch, so one snapshot serves them all.
     final representatives = <int, int?>{branchId: null};
     for (final entry in representatives.entries) {
@@ -391,10 +399,7 @@ class PosService {
             _freshCatalogToken == token &&
             _freshCatalogUri == uri &&
             _freshCatalogBody != null) {
-          await store.cache(
-            _pricingSnapshot(branchId, entry.key),
-            _freshCatalogBody!,
-          );
+          await keep(uri, entry.key, _freshCatalogBody!);
           _freshCatalogBody = null;
           _freshCatalogUri = null;
           continue;
@@ -408,10 +413,7 @@ class PosService {
             response.headers['x-wasla-offline'] != 'true' &&
             (await ApiException.decodeAsync(response))['categories'] is List &&
             ApiClient.token == token) {
-          await store.cache(
-            _pricingSnapshot(branchId, entry.key),
-            response.body,
-          );
+          await keep(uri, entry.key, response.body);
         }
       } catch (_) {
         /* Other pricing branches can still be used. */
